@@ -1,0 +1,15 @@
+{
+  "id": "agy-session-cleanup",
+  "name": "agy 会话清理",
+  "version": "0.1.0",
+  "description": "按文件夹整理 Antigravity 会话：全选或按文件夹全选、按标题和时间筛选，批量隐藏或彻底删除；agy 可以列出待清理清单，由你在面板里确认后才执行",
+  "entry": "index.mjs",
+  "category": "agent-tools",
+  "engines": { "pluginApi": 3 },
+  "permissions": ["routes", "claude.tools", "ui"],
+  "ui": { "panel": { "page": "web/index.html", "title": "agy 会话清理", "icon": "trash" }, "who": "host" },
+  "config": {
+    "protectFavorites": { "type": "boolean", "label": "保护收藏的会话", "default": true, "desc": "收藏的会话不会被批量删除或隐藏" },
+    "protectRunning": { "type": "boolean", "label": "保护正在运行的会话", "default": true, "desc": "最近 30 分钟内正在跑或在等审批的会话不会被批量删除或隐藏（卡了很久的孤儿会话不保护）" }
+  }
+}

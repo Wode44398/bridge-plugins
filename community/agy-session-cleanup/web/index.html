@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/plugins/_sdk/bridge-plugin.css">
+<style>
+  body { margin: 0; }
+  .wrap { padding: 12px 16px 96px; max-width: 980px; margin: 0 auto; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+  .bar .bp-input { flex: 1 1 220px; min-width: 160px; }
+  .muted { color: var(--bp-text-2, #888); font-size: 12px; }
+  .folder { border: 1px solid var(--bp-border, #3333); border-radius: 10px; margin: 10px 0; overflow: hidden; }
+  .fhead { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bp-bg-2, #8881); cursor: pointer; user-select: none; }
+  .fhead .path { flex: 1; font-weight: 600; word-break: break-all; }
+  .rows { display: none; }
+  .folder.open .rows { display: block; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 28px; border-top: 1px solid var(--bp-border, #3332); }
+  .row .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row.prot { opacity: .55; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bp-bg-2, #8882); white-space: nowrap; }
+  .foot { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px; display: flex; gap: 8px; align-items: center;
+          background: var(--bp-bg, #fff); border-top: 1px solid var(--bp-border, #3333); }
+  .foot .sel { flex: 1; }
+  .prop { border: 1px solid var(--bp-warn, #c90); border-radius: 10px; padding: 10px; margin: 8px 0; }
+  .prop .acts { display: flex; gap: 8px; margin-top: 8px; }
+  .err { color: var(--bp-danger, #d33); margin: 8px 0; }
+</style>
+</head>
+<body>
+<div class="wrap bp-page">
+  <h2 style="margin:4px 0">agy 会话清理</h2>
+  <div class="muted">按文件夹分组。收藏的、正在运行或在等审批的会话受保护，不会被选中执行。「隐藏」可在 Antigravity 侧栏「已隐藏」里恢复；「彻底删除」不可恢复。</div>
+  <div id="err" class="err" hidden></div>
+  <div id="props"></div>
+  <div class="bar">
+    <input id="q" class="bp-input" placeholder="按标题或文件夹筛选">
+    <label class="muted"><input type="checkbox" id="showHidden"> 显示已隐藏的</label>
+    <button class="bp-btn" id="selAll">全选（筛选结果）</button>
+    <button class="bp-btn" id="selNone">全不选</button>
+    <button class="bp-btn" id="reload">刷新</button>
+  </div>
+  <div id="list" class="muted">加载中…</div>
+</div>
+<div class="foot">
+  <span class="sel muted" id="selInfo">未选中</span>
+  <button class="bp-btn" id="doHide">隐藏</button>
+  <button class="bp-btn danger" id="doPurge" style="color:var(--bp-danger,#d33)">彻底删除</button>
+</div>
+<script type="module">
+import { bridge } from '/plugins/_sdk/bridge-plugin.js';
+await bridge.ready();
+const $ = (id) => document.getElementById(id);
+let data = { sessions: [], proposals: [], canDelete: false };
+const sel = new Set();
+const open = new Set();
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const when = (ms) => { const d = new Date(Number(ms) || 0); return isNaN(d) ? '' : d.toLocaleString(); };
+
+function visible() {
+  const q = $('q').value.trim().toLowerCase();
+  return data.sessions.filter((s) => ($('showHidden').checked || !s.hidden)
+    && (!q || String(s.title || '').toLowerCase().includes(q) || String(s.cwd || '').toLowerCase().includes(q)));
+}
+
+function render() {
+  $('err').hidden = data.canDelete;
+  if (!data.canDelete) $('err').textContent = data.disabledReason || '删除功能不可用';
+  $('doHide').disabled = $('doPurge').disabled = !data.canDelete;
+  $('props').innerHTML = (data.proposals || []).map((p) => `
+    <div class="prop"><b>${p.by === 'agy' ? 'agy' : esc(p.by)} 提交的清理清单</b>：${p.action === 'purge' ? '彻底删除' : '隐藏'} <b>${p.count}</b> 个会话
+      <div class="muted">${esc(p.note)} ${p.filter.folder ? '文件夹：' + esc(p.filter.folder) : ''} ${p.filter.titleContains ? '标题含：' + esc(p.filter.titleContains) : ''} ${p.filter.olderThanHours ? '早于 ' + p.filter.olderThanHours + ' 小时' : ''}</div>
+      <div class="muted">样例：${p.sample.map(esc).join('；')}</div>
+      <div class="acts"><button class="bp-btn" data-p="${p.id}" data-d="confirm">确认执行</button><button class="bp-btn" data-p="${p.id}" data-d="reject">不执行</button></div>
+    </div>`).join('');
+  const groups = new Map();
+  for (const s of visible()) { const k = s.cwd || '(未知文件夹)'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+  const keys = [...groups.keys()].sort((a, b) => groups.get(b).length - groups.get(a).length);
+  $('list').className = '';
+  $('list').innerHTML = keys.length ? keys.map((k) => {
+    const rows = groups.get(k).sort((a, b) => b.updatedAt - a.updatedAt);
+    const can = rows.filter((s) => !s.protected);
+    const n = can.filter((s) => sel.has(s.id)).length;
+    const state = n === 0 ? '' : n === can.length ? 'checked' : 'data-mixed';
+    return `<div class="folder ${open.has(k) ? 'open' : ''}" data-k="${esc(k)}">
+      <div class="fhead"><input type="checkbox" class="fsel" ${state === 'checked' ? 'checked' : ''} ${can.length ? '' : 'disabled'}>
+        <span class="path">${esc(k)}</span><span class="tag">${rows.length} 个${n ? ' · 选中 ' + n : ''}</span></div>
+      <div class="rows">${rows.map((s) => `<label class="row ${s.protected ? 'prot' : ''}">
+        <input type="checkbox" class="ssel" data-id="${s.id}" ${sel.has(s.id) ? 'checked' : ''} ${s.protected ? 'disabled' : ''}>
+        <span class="t" title="${esc(s.title)}">${esc(s.title || s.id)}</span>
+        ${s.protected ? `<span class="tag">${esc(s.protected)}</span>` : ''}${s.hidden ? '<span class="tag">已隐藏</span>' : ''}
+        <span class="muted">${when(s.updatedAt)}</span></label>`).join('')}</div></div>`;
+  }).join('') : '<div class="muted">没有会话</div>';
+  document.querySelectorAll('.fsel').forEach((el) => { if (el.closest('.folder') && el.parentElement && el.closest('.folder').querySelector('.tag')?.textContent.includes('选中') && !el.checked) el.indeterminate = true; });
+  $('selInfo').textContent = sel.size ? `已选中 ${sel.size} 个会话` : '未选中';
+}
+
+async function load() {
+  try { data = await bridge.json('sessions'); }
+  catch (e) { data = { sessions: [], proposals: [], canDelete: false, disabledReason: '加载失败：' + e.message }; }
+  const ids = new Set(data.sessions.map((s) => s.id));
+  for (const id of [...sel]) if (!ids.has(id)) sel.delete(id);
+  render();
+}
+
+$('list').addEventListener('click', (e) => {
+  const f = e.target.closest('.folder'); if (!f) return;
+  const k = f.dataset.k;
+  if (e.target.classList.contains('fsel')) {
+    const rows = visible().filter((s) => (s.cwd || '(未知文件夹)') === k && !s.protected);
+    if (e.target.checked) rows.forEach((s) => sel.add(s.id)); else rows.forEach((s) => sel.delete(s.id));
+    render(); return;
+  }
+  if (e.target.classList.contains('ssel')) { e.target.checked ? sel.add(e.target.dataset.id) : sel.delete(e.target.dataset.id); render(); return; }
+  if (e.target.closest('.fhead')) { open.has(k) ? open.delete(k) : open.add(k); render(); }
+});
+$('props').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-p]'); if (!b) return;
+  const p = data.proposals.find((x) => x.id === b.dataset.p);
+  if (b.dataset.d === 'confirm' && !(await bridge.confirm({ title: `${p.action === 'purge' ? '彻底删除' : '隐藏'} ${p.count} 个会话？`,
+    message: p.action === 'purge' ? '彻底删除后不可恢复，对话记录文件一并删除。' : '隐藏后可在「已隐藏」里恢复。', danger: p.action === 'purge' }))) return;
+  try { const r = await bridge.json('proposal', { id: p.id, decision: b.dataset.d }); report(r); } catch (err) { bridge.toast(err.message); }
+  load();
+});
+$('q').addEventListener('input', render);
+$('showHidden').addEventListener('change', render);
+$('selAll').onclick = () => { visible().filter((s) => !s.protected).forEach((s) => sel.add(s.id)); render(); };
+$('selNone').onclick = () => { sel.clear(); render(); };
+$('reload').onclick = load;
+
+function report(r) {
+  if (!r || r.rejected) { bridge.toast('已放弃这份清单'); return; }
+  bridge.toast(`完成 ${r.ok} 个${r.skipped?.length ? `，跳过 ${r.skipped.length} 个` : ''}${r.failed?.length ? `，失败 ${r.failed.length} 个：${r.failed[0].why}` : ''}`);
+}
+async function run(action) {
+  if (!sel.size) { bridge.toast('先勾选会话'); return; }
+  const ok = await bridge.confirm({ title: `${action === 'purge' ? '彻底删除' : '隐藏'} ${sel.size} 个会话？`,
+    message: action === 'purge' ? '彻底删除后不可恢复，对话记录文件一并删除。' : '隐藏后可在 Antigravity 侧栏「已隐藏」里恢复。', danger: action === 'purge' });
+  if (!ok) return;
+  $('doHide').disabled = $('doPurge').disabled = true;
+  $('selInfo').textContent = '处理中…';
+  try { report(await bridge.json('execute', { action, ids: [...sel] })); sel.clear(); }
+  catch (e) { bridge.toast(e.message); }
+  load();
+}
+$('doHide').onclick = () => run('hide');
+$('doPurge').onclick = () => run('purge');
+load();
+</script>
+</body>
+</html>
