@@ -1,7 +1,8 @@
 {
-  "seq": 1,
+  "seq": 2,
   "owners": {
-    "memo-pad": "Wode44398"
+    "memo-pad": "Wode44398",
+    "agy-session-cleanup": "wsvision001-cell"
   },
   "plugins": {
     "memo-pad": {
@@ -35,7 +36,43 @@
           "pr": 1
         }
       ]
+    },
+    "agy-session-cleanup": {
+      "meta": {
+        "name": "agy 会话清理",
+        "nameEn": "",
+        "description": "按文件夹整理 Antigravity 会话：全选或按文件夹全选、按标题和时间筛选，批量隐藏或彻底删除；agy 可以列出待清理清单，由你在面板里确认后才执行",
+        "descriptionEn": "",
+        "category": "agent-tools",
+        "author": ""
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "engines": {
+            "pluginApi": 3
+          },
+          "restart": false,
+          "url": "https://github.com/Wode44398/bridge-plugins/releases/download/c-agy-session-cleanup-v0.1.0/agy-session-cleanup-0.1.0.zip",
+          "sha256": "80974b7546683c0b681182ca3ea3c5d0e1b067b88908c83ad14a69faa63100be",
+          "size": 22495,
+          "date": "2026-12-01",
+          "notes": "Ayg会话太多不方便删除，用此插件可以批量删",
+          "kind": "server",
+          "caps": [
+            "core"
+          ],
+          "permissions": [
+            "routes",
+            "claude.tools",
+            "ui"
+          ],
+          "commit": "4977ffcbe6b5da39aae33fb6c56e7fc6fe238668",
+          "source": "https://github.com/Wode44398/bridge-plugins/tree/4977ffcbe6b5da39aae33fb6c56e7fc6fe238668/community/agy-session-cleanup",
+          "pr": 2
+        }
+      ]
     }
   },
-  "indexHash": "c634df7e0c4ff0e316441266f35360e17075ce881d3ff23c93ac2cfc2ec57995"
+  "indexHash": "43028189a1477af49b36c622d9459bd933efa768611605d2ea8bdca2b4323a4b"
 }
