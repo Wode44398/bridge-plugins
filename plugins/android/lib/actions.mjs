@@ -30,6 +30,7 @@ const KEYS = {
 };
 
 export const ANDROID_DESCRIPTION = `操作安卓设备（模拟器，或用 USB / 无线调试连在 bridge 这台电脑上的真机）。和用户工作区里的「安卓」卡是同一台设备：你点的每一下用户都实时看得见，用户也可能随时伸手操作（结果里会提醒）。
+做安卓应用的闭环：doctor（第一次用时）→ 没有在线设备就 start → 构建 apk（见文末）→ install → launch → screen 核对界面 → tap / input / scroll 交互 → 出问题看 logs（崩溃加 crash:true）→ 改代码再来。
 动作（action）：
 · doctor 体检 SDK / 加速 / 镜像 / 虚拟设备，缺什么给出安装步骤；devices 列设备
 · start(avd?, cold?) 启动虚拟设备并等它开机（快速启动约 5 秒，冷启动约 20 秒）；stop(serial) 只关 bridge 开的模拟器；create_avd(name?, device?, image?)——【先问过用户】

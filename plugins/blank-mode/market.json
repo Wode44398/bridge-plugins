@@ -1,0 +1,8 @@
+{
+  "nameEn": "Blank mode",
+  "descriptionEn": "Adds a \"Blank\" run mode to Claude: the conversation carries no Claude Code system prompt, no bridge tools or instructions, no skills, plugins or subagents. Its context is only the working folder's CLAUDE.md, memory and files you pick (the baseline drops from about 30k tokens to a few hundred). Made for context- and style-sensitive work that isn't coding, like continuing a novel. Also gives normal conversations a \"blank call\" tool: put a set of files into a clean context, ask once, optionally write the answer to a file; it can run in parallel from workflows.",
+  "notes": {
+    "1.0.0": "首个版本：Claude 输入框的档位菜单里多一项「空白」，在新对话里选。这条对话不带 Claude Code 的系统提示词和 bridge 的工具、说明、技能、插件，上下文里只有工作目录的 CLAUDE.md、记忆（索引或全文）和你指定的文件；工具缺省不给，可以改成能读或能读写文件；附上的文本文件直接展开进消息（txt 自动识别 GBK）。普通对话多两个工具：「空白调用」把一组文件放进干净的上下文问一次、结果可以写进文件，「预览」看空白模式在某个文件夹里会带上什么、大概多少 token。需要 bridge 9.26 以上。",
+    "1.0.1": "CLAUDE.md 默认只带这个项目的，不再带用户目录下的全局指令（所有项目共用的那份，多是写代码、跑工具的规矩）：以前在没有自己 CLAUDE.md 的文件夹里开空白模式，Claude 会照着全局指令介绍自己能查金融数据、操作服务器。要带上全局指令，在设置里选「再加全局指令」。"
+  }
+}

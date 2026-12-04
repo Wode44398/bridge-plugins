@@ -1,0 +1,21 @@
+{
+  "name": "Blank mode",
+  "description": "Adds a \"Blank\" run mode to Claude: no Claude Code system prompt, no bridge tools or instructions, no skills, plugins or subagents; the context is only the working folder's CLAUDE.md, memory and files you pick. Also gives normal conversations a \"blank call\" tool that asks a clean Claude once over a set of files.",
+  "config": {
+    "systemPrompt": { "label": "Opening text", "section": "What Blank mode carries", "desc": "Goes first in the system prompt, before CLAUDE.md, memory and your files. Empty = nothing added." },
+    "claudeMd": { "label": "CLAUDE.md", "section": "What Blank mode carries", "enum": { "project": "This project's", "all": "Plus global instructions", "none": "None" }, "desc": "This project's = CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md in every folder from the drive root down to the working folder. Global instructions = .claude/CLAUDE.md in your user folder, shared by every project (mostly coding and tool rules); usually leave them out." },
+    "memory": { "label": "Memory", "section": "What Blank mode carries", "enum": { "index": "Index only", "all": "Everything", "none": "None" }, "desc": "The Claude memory folder for the working folder. Index only = MEMORY.md; Everything = the index, section indexes and every note (top level only)." },
+    "memoryCap": { "label": "Most characters of memory to include", "section": "What Blank mode carries" },
+    "extraFiles": { "label": "More files to include", "section": "What Blank mode carries", "desc": "One per line, relative to the working folder or absolute, added last in this order. .txt files can be UTF-8 or GBK." },
+    "tools": { "label": "Tools for Claude", "section": "Tools", "enum": { "none": "None", "read": "Read files", "write": "Read and write files" }, "desc": "Read = Read, Glob, Grep; Read and write adds Write and Edit (approved per the conversation's permission mode). Tool descriptions take context too (a few thousand tokens)." },
+    "expandAttachments": { "label": "Put attached text files into the message", "section": "Tools", "desc": "Blank mode usually has no Read tool, so attached .txt / .md files go into the message in full. Images are still shown to Claude directly." },
+    "attachCap": { "label": "Most characters to expand per message", "section": "Tools" },
+    "callTool": { "label": "Give normal conversations the blank call tool", "section": "Blank call", "desc": "Claude in normal conversations and workflows can put a set of files into a clean context and ask once (tool mcp__blank-mode__run); the answer can go straight into a file." },
+    "callPrompt": { "label": "Default system prompt for blank calls", "section": "Blank call", "desc": "Used when a call gives no system. Empty = nothing added." },
+    "callModel": { "label": "Default model for blank calls", "section": "Blank call", "desc": "Empty = bridge default." },
+    "callEffort": { "label": "Default effort for blank calls", "section": "Blank call", "desc": "Empty = the model's default." },
+    "callParallel": { "label": "Calls at the same time", "section": "Blank call" },
+    "callDailyUsd": { "label": "Daily spending cap (USD)", "section": "Blank call", "desc": "At API prices. 0 = no cap." },
+    "members": { "label": "Members can use Blank mode too", "section": "Who can use it", "desc": "By default only the server host. Members use their own folders and quota; the blank call tool is host only." }
+  }
+}

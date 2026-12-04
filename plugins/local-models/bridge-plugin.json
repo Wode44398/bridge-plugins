@@ -1,0 +1,116 @@
+{
+  "id": "local-models",
+  "name": "本机模型",
+  "version": "0.2.0",
+  "description": "在服务器电脑的显卡上跑开源模型（llama.cpp、Strata，或已经在跑的 Ollama / LM Studio 这类服务），给 Claude、dimensio、Codex 用；Media Studio 的本机图像模型（Qwen Image 2.1）也归它管，和文本模型轮流用显卡。同一时间一张卡只跑一个模型：谁要用就自动加载，换模型时等手上的请求做完再换，没人用一段时间自动卸载。只对服务器主机开放。",
+  "author": "claude-bridge",
+  "homepage": "https://github.com/Wode44398/bridge-plugins",
+  "entry": "index.mjs",
+  "category": "models",
+  "engines": {
+    "bridge": ">=9.80",
+    "pluginApi": 3
+  },
+  "permissions": [
+    "routes",
+    "models",
+    "process",
+    "network",
+    "notify",
+    "ui",
+    "schedule"
+  ],
+  "ui": {
+    "panel": {
+      "page": "web/index.html",
+      "title": "本机模型",
+      "titleEn": "Local models",
+      "icon": "bolt"
+    }
+  },
+  "config": {
+    "autoLoad": {
+      "type": "boolean",
+      "label": "按需加载",
+      "default": true,
+      "section": "运行方式",
+      "desc": "agent 要用一个没加载的模型时自动加载。关掉后只能在这里手动加载。"
+    },
+    "autoSwitch": {
+      "type": "boolean",
+      "label": "自动切换",
+      "default": true,
+      "section": "运行方式",
+      "desc": "显卡上在跑别的模型时，等它手上的请求做完再换。关掉 = 不换，直接告诉 agent 本机正忙。"
+    },
+    "idleMinutes": {
+      "type": "integer",
+      "label": "没人用多久后卸载",
+      "default": 60,
+      "section": "运行方式",
+      "enum": [
+        {
+          "value": 0,
+          "label": "不卸载"
+        },
+        {
+          "value": 15,
+          "label": "15 分钟"
+        },
+        {
+          "value": 30,
+          "label": "30 分钟"
+        },
+        {
+          "value": 60,
+          "label": "1 小时"
+        },
+        {
+          "value": 120,
+          "label": "2 小时"
+        }
+      ]
+    },
+    "queueMaxMinutes": {
+      "type": "integer",
+      "label": "排队最多等几分钟",
+      "default": 10,
+      "min": 1,
+      "max": 60,
+      "section": "运行方式"
+    },
+    "routerPort": {
+      "type": "integer",
+      "label": "模型路由端口",
+      "default": 8090,
+      "min": 1024,
+      "max": 65535,
+      "section": "连接",
+      "desc": "只听本机 127.0.0.1。被占就往后顺延一个。"
+    },
+    "members": {
+      "type": "boolean",
+      "label": "成员也能用",
+      "default": false,
+      "section": "运行方式",
+      "desc": "多用户服务器上，成员的 agent 也能用这些模型。"
+    },
+    "modelDir": {
+      "type": "string",
+      "label": "模型存放位置",
+      "default": "",
+      "max": 400,
+      "section": "存放",
+      "desc": "留空 = 自动：迁移来的用原来的目录，否则放在剩余空间最大的那块盘上的 LocalModels 文件夹。"
+    },
+    "hfToken": {
+      "type": "string",
+      "label": "Hugging Face 令牌",
+      "secret": true,
+      "default": "",
+      "max": 200,
+      "section": "下载",
+      "desc": "下载要先在网页上同意条款的受限仓库时才需要。"
+    }
+  }
+}

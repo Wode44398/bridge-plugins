@@ -1,0 +1,793 @@
+{
+  "v": 1,
+  "updatedAt": "2026-12-04T05:41:56.839Z",
+  "note": "本机模型推荐清单：每一项都在 ModelScope 与 Hugging Face 上用接口核过文件名、大小与 sha256（两边一致才收）。由 test/live-check.mjs recommend --write 生成。",
+  "tiers": {
+    "cpu": {
+      "default": "qwen3.5-2b",
+      "more": [
+        "qwen3.5-0.8b",
+        "qwen3.5-4b",
+        "qwen3-4b"
+      ]
+    },
+    "8g": {
+      "default": "qwen3.5-9b-q4",
+      "more": [
+        "qwen3.5-4b",
+        "qwen3-4b",
+        "qwen3.5-2b"
+      ]
+    },
+    "12g": {
+      "default": "qwen3.5-9b-q6",
+      "more": [
+        "qwen3.5-9b-q4",
+        "qwen3.5-4b"
+      ]
+    },
+    "16g": {
+      "default": "qwen3.5-9b-q8",
+      "more": [
+        "qwen3.8-27b-iq3",
+        "gpt-oss-20b",
+        "qwen3.5-9b-q6"
+      ]
+    },
+    "24g": {
+      "default": "qwen3.8-27b",
+      "more": [
+        "qwen3.8-27b-iq3",
+        "gpt-oss-20b",
+        "qwen3.5-9b-q8"
+      ]
+    },
+    "32g+": {
+      "default": "qwen3.8-27b",
+      "more": [
+        "qwen3.6-35b-a3b",
+        "gpt-oss-20b",
+        "qwen3.5-9b-q8"
+      ]
+    },
+    "mac-8": {
+      "same": "cpu"
+    },
+    "mac-16": {
+      "same": "8g"
+    },
+    "mac-24": {
+      "same": "16g"
+    },
+    "mac-32": {
+      "same": "24g"
+    },
+    "mac-64": {
+      "same": "32g+"
+    },
+    "mac-128": {
+      "same": "32g+"
+    }
+  },
+  "models": [
+    {
+      "id": "qwen3.5-0.8b",
+      "label": "Qwen3.5 0.8B",
+      "note": "最小最快，只适合简单问答、改写",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-0.8B-GGUF",
+        "hf": "unsloth/Qwen3.5-0.8B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-0.8B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-0.8B-Q8_0.gguf",
+          "size": 811843840,
+          "sha256": "0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c"
+        }
+      },
+      "size": 811843840,
+      "publishedAt": "2026-03-02T16:05:16.000Z",
+      "repoCreatedAt": "2026-03-01T14:38:35.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "0.8B",
+        "quant": "Q8_0",
+        "ctxTrain": 262144,
+        "layers": 24,
+        "kvLayers": 6,
+        "kvHeads": 2,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 1024
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 32768,
+        "kv": "q8_0",
+        "vision": false,
+        "spec": "off"
+      },
+      "maxOut": 16384,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:44.232Z"
+    },
+    {
+      "id": "qwen3.5-2b",
+      "label": "Qwen3.5 2B",
+      "note": "没有显卡也能跑，能看图；复杂任务力不从心",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-2B-GGUF",
+        "hf": "unsloth/Qwen3.5-2B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-2B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-2B-UD-Q4_K_XL.gguf",
+          "size": 1339752704,
+          "sha256": "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 668227264,
+          "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+        }
+      },
+      "size": 2007979968,
+      "publishedAt": "2026-03-02T16:06:30.000Z",
+      "repoCreatedAt": "2026-02-28T14:04:40.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "2B",
+        "quant": "UD-Q4_K_XL",
+        "ctxTrain": 262144,
+        "layers": 24,
+        "kvLayers": 6,
+        "kvHeads": 2,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 2048
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 32768,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 16384,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:45.705Z"
+    },
+    {
+      "id": "qwen3.5-4b",
+      "label": "Qwen3.5 4B",
+      "note": "小显卡上的均衡之选，能看图",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-4B-GGUF",
+        "hf": "unsloth/Qwen3.5-4B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-4B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+          "size": 2912109728,
+          "sha256": "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 672423616,
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+        }
+      },
+      "size": 3584533344,
+      "publishedAt": "2026-03-02T16:09:29.000Z",
+      "repoCreatedAt": "2026-03-02T05:46:32.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "4B",
+        "quant": "UD-Q4_K_XL",
+        "ctxTrain": 262144,
+        "layers": 32,
+        "kvLayers": 8,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 2560
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 32768,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 16384,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:46.844Z"
+    },
+    {
+      "id": "qwen3-4b",
+      "label": "Qwen3 4B（官方量化）",
+      "note": "通义官方出的量化，老一代但稳；不能看图",
+      "repo": {
+        "ms": "Qwen/Qwen3-4B-GGUF",
+        "hf": "Qwen/Qwen3-4B-GGUF"
+      },
+      "official": true,
+      "quantizedBy": "Qwen",
+      "baseRepo": "Qwen/Qwen3-4B",
+      "files": {
+        "model": {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "size": 2497280256,
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+        }
+      },
+      "size": 2497280256,
+      "publishedAt": "2025-05-05T08:15:24.000Z",
+      "repoCreatedAt": "2025-05-05T08:48:20.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen3",
+        "params": "4B",
+        "quant": "Q4_K_M",
+        "ctxTrain": 40960,
+        "layers": 36,
+        "kvLayers": 36,
+        "kvHeads": 8,
+        "headDim": 128,
+        "valueDim": 128,
+        "embd": 2560
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 32768,
+        "kv": "q8_0",
+        "vision": false,
+        "spec": "off"
+      },
+      "maxOut": 16384,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:48.839Z"
+    },
+    {
+      "id": "qwen3.5-9b-q4",
+      "label": "Qwen3.5 9B",
+      "note": "8 GB 显卡放得下的最强一档，能看图",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-9B-GGUF",
+        "hf": "unsloth/Qwen3.5-9B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-9B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+          "size": 5966095584,
+          "sha256": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 918166080,
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+        }
+      },
+      "size": 6884261664,
+      "publishedAt": "2026-03-02T15:35:15.000Z",
+      "repoCreatedAt": "2026-02-28T14:04:29.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "9B",
+        "quant": "UD-Q4_K_XL",
+        "ctxTrain": 262144,
+        "layers": 32,
+        "kvLayers": 8,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 4096
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 65536,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:49.938Z"
+    },
+    {
+      "id": "qwen3.5-9b-q6",
+      "label": "Qwen3.5 9B（6 位）",
+      "note": "同一个 9B，量化更细",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-9B-GGUF",
+        "hf": "unsloth/Qwen3.5-9B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-9B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-9B-Q6_K.gguf",
+          "size": 7458301152,
+          "sha256": "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 918166080,
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+        }
+      },
+      "size": 8376467232,
+      "publishedAt": "2026-03-02T15:35:15.000Z",
+      "repoCreatedAt": "2026-02-28T14:04:29.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "9B",
+        "quant": "Q6_K",
+        "ctxTrain": 262144,
+        "layers": 32,
+        "kvLayers": 8,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 4096
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 65536,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:51.241Z"
+    },
+    {
+      "id": "qwen3.5-9b-q8",
+      "label": "Qwen3.5 9B（8 位）",
+      "note": "9B 几乎不掉精度的版本",
+      "repo": {
+        "ms": "unsloth/Qwen3.5-9B-GGUF",
+        "hf": "unsloth/Qwen3.5-9B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.5-9B",
+      "files": {
+        "model": {
+          "path": "Qwen3.5-9B-Q8_0.gguf",
+          "size": 9527502048,
+          "sha256": "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 918166080,
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+        }
+      },
+      "size": 10445668128,
+      "publishedAt": "2026-03-02T15:35:15.000Z",
+      "repoCreatedAt": "2026-02-28T14:04:29.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "9B",
+        "quant": "Q8_0",
+        "ctxTrain": 262144,
+        "layers": 32,
+        "kvLayers": 8,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 4096
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 131072,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:52.381Z"
+    },
+    {
+      "id": "gpt-oss-20b",
+      "label": "gpt-oss 20B",
+      "note": "OpenAI 的开源权重（llama.cpp 团队原样转换，不掉精度）；不能看图，思考关不掉",
+      "repo": {
+        "ms": "ggml-org/gpt-oss-20b-GGUF",
+        "hf": "ggml-org/gpt-oss-20b-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "ggml-org",
+      "baseRepo": "openai/gpt-oss-20b",
+      "files": {
+        "model": {
+          "path": "gpt-oss-20b-MXFP4.gguf",
+          "size": 12109566624,
+          "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+        }
+      },
+      "size": 12109566624,
+      "publishedAt": "2026-07-22T18:37:20.000Z",
+      "repoCreatedAt": "2025-08-02T10:45:18.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "gpt-oss",
+        "params": "32x2.4B",
+        "quant": "MXFP4",
+        "ctxTrain": 131072,
+        "layers": 24,
+        "kvLayers": 24,
+        "kvHeads": 8,
+        "headDim": 64,
+        "valueDim": 64,
+        "embd": 2880
+      },
+      "thinking": {
+        "template": "reasoning_effort",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 1,
+        "top_k": null,
+        "min_p": null
+      },
+      "launch": {
+        "ctx": 131072,
+        "kv": "f16",
+        "vision": false,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:53.555Z"
+    },
+    {
+      "id": "qwen3.8-27b-iq3",
+      "label": "Qwen3.8 27B（3 位）",
+      "note": "把 27B 压进 16 GB 卡；比 4 位版弱一些",
+      "repo": {
+        "ms": "unsloth/Qwen3.8-27B-GGUF",
+        "hf": "unsloth/Qwen3.8-27B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.8-27B",
+      "files": {
+        "model": {
+          "path": "Qwen3.8-27B-UD-IQ3_XXS.gguf",
+          "size": 10934860704,
+          "sha256": "c0b7c3038681ed2e3040456c1dd45f9858b6c2290bed172c70388a94874f3eee"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 927607488,
+          "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
+        }
+      },
+      "size": 11862468192,
+      "publishedAt": "2026-08-20T02:16:45.000Z",
+      "repoCreatedAt": "2026-08-13T08:28:40.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "27B",
+        "quant": "UD-IQ3_XXS",
+        "ctxTrain": 262144,
+        "layers": 65,
+        "kvLayers": 16,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 5120
+      },
+      "thinking": {
+        "template": "qwen38",
+        "efforts": [
+          "off",
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 32768,
+        "kv": "q8_0",
+        "vision": false,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:54.750Z"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "label": "Qwen3.8 27B",
+      "note": "24–32 GB 卡的主力：能看图、带投机解码，生成快一倍",
+      "repo": {
+        "ms": "unsloth/Qwen3.8-27B-GGUF",
+        "hf": "unsloth/Qwen3.8-27B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.8-27B",
+      "files": {
+        "model": {
+          "path": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "size": 17659407264,
+          "sha256": "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 927607488,
+          "sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"
+        },
+        "draft": {
+          "path": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
+          "size": 1369590656,
+          "sha256": "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e"
+        }
+      },
+      "size": 19956605408,
+      "publishedAt": "2026-11-12T07:45:03.000Z",
+      "repoCreatedAt": "2026-08-13T08:28:40.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35",
+        "params": "27B",
+        "quant": "UD-Q4_K_XL",
+        "ctxTrain": 262144,
+        "layers": 65,
+        "kvLayers": 16,
+        "kvHeads": 4,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 5120
+      },
+      "thinking": {
+        "template": "qwen38",
+        "efforts": [
+          "off",
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 131072,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "mtp",
+        "specN": 3
+      },
+      "maxOut": 32768,
+      "tested": [
+        {
+          "hw": "RTX 5090 32 GB · Windows 11",
+          "engine": "llama.cpp b11435 CUDA",
+          "ctx": 131072,
+          "result": "生成 100–180 字/秒（MTP n=3），难题集 41–43/46",
+          "note": "测的是 2026-08 下载的文件（17,559,178,144 字节）；作者 11-12 重传（UD3.1）后的新文件没复测"
+        }
+      ],
+      "verifiedAt": "2026-12-04T05:41:55.663Z"
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "label": "Qwen3.6 35B-A3B",
+      "note": "混合专家，每个字只动 3B 参数，生成很快；要 24 GB 以上",
+      "repo": {
+        "ms": "unsloth/Qwen3.6-35B-A3B-GGUF",
+        "hf": "unsloth/Qwen3.6-35B-A3B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen3.6-35B-A3B",
+      "files": {
+        "model": {
+          "path": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+          "size": 22360456160,
+          "sha256": "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450"
+        },
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 899283680,
+          "sha256": "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
+        }
+      },
+      "size": 23259739840,
+      "publishedAt": "2026-04-17T12:16:30.000Z",
+      "repoCreatedAt": "2026-04-16T04:31:31.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b10729",
+      "meta": {
+        "arch": "qwen35moe",
+        "params": "35B-A3B",
+        "quant": "UD-Q4_K_XL",
+        "ctxTrain": 262144,
+        "layers": 40,
+        "kvLayers": 10,
+        "kvHeads": 2,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 2048
+      },
+      "thinking": {
+        "template": "enable_thinking",
+        "efforts": [
+          "off",
+          "medium"
+        ],
+        "def": "medium"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 65536,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "off"
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-04T05:41:56.838Z"
+    }
+  ]
+}

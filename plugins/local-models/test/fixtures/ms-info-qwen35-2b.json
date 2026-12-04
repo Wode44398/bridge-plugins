@@ -1,0 +1,20 @@
+{
+ "Code": 200,
+ "Success": true,
+ "Data": {
+  "CreatedTime": 1772464640,
+  "LastUpdatedTime": 1772467597,
+  "License": "apache-2.0",
+  "ApprovalMode": 0,
+  "IsAccessible": 1,
+  "Downloads": 44536,
+  "BaseModel": [
+   "Qwen/Qwen3.5-2B"
+  ],
+  "ModelInfos": {
+   "gguf": {
+    "architecture": "qwen35"
+   }
+  }
+ }
+}

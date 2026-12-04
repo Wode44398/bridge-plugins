@@ -1,0 +1,152 @@
+[
+ {
+  "id": "unsloth/Qwen3.8-27B-GGUF",
+  "createdAt": "2026-08-13T08:28:40.000Z",
+  "downloads": 8726975
+ },
+ {
+  "id": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+  "createdAt": "2026-09-07T09:41:37.000Z",
+  "downloads": 8197885
+ },
+ {
+  "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+  "createdAt": "2026-08-26T12:29:32.000Z",
+  "downloads": 6103273
+ },
+ {
+  "id": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+  "createdAt": "2026-08-16T13:18:55.000Z",
+  "downloads": 4645610
+ },
+ {
+  "id": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+  "createdAt": "2026-10-02T03:42:33.000Z",
+  "downloads": 4121037
+ },
+ {
+  "id": "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF",
+  "createdAt": "2026-09-30T17:56:47.000Z",
+  "downloads": 3281574
+ },
+ {
+  "id": "cdiamond/Qwen3.8-27B-iMatrix-NVFP4-MTP-GGUF",
+  "createdAt": "2026-08-17T22:29:42.000Z",
+  "downloads": 3055562
+ },
+ {
+  "id": "byteshape/Qwen3.8-27B-GGUF",
+  "createdAt": "2026-08-18T17:02:45.000Z",
+  "downloads": 2352260
+ },
+ {
+  "id": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+  "createdAt": "2026-09-24T14:11:18.000Z",
+  "downloads": 2159505
+ },
+ {
+  "id": "DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF",
+  "createdAt": "2026-09-01T07:01:09.000Z",
+  "downloads": 2016937
+ },
+ {
+  "id": "JonathanColetti/Qwen3.8-27B-Uncensored-GGUF",
+  "createdAt": "2026-08-14T03:43:36.000Z",
+  "downloads": 1837632
+ },
+ {
+  "id": "ukisai/Swift-1.5-Qwen3.8-27B-GSQ-RCO-GGUF",
+  "createdAt": "2026-09-24T13:13:45.000Z",
+  "downloads": 1730502
+ },
+ {
+  "id": "agentionai/Qwen3.8-Flash-Next-Gyro-abliterated-Huihui-GGUF",
+  "createdAt": "2026-10-01T22:41:25.000Z",
+  "downloads": 1564420
+ },
+ {
+  "id": "peculiar-ragdoll/Dirk-Qwen3.8-27B-GGUF",
+  "createdAt": "2026-08-14T15:37:48.000Z",
+  "downloads": 1520126
+ },
+ {
+  "id": "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF",
+  "createdAt": "2026-08-14T18:48:26.000Z",
+  "downloads": 1369609
+ },
+ {
+  "id": "jegreene/Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-GGUF",
+  "createdAt": "2026-09-29T13:29:15.000Z",
+  "downloads": 1317202
+ },
+ {
+  "id": "huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF",
+  "createdAt": "2026-10-11T19:02:35.000Z",
+  "downloads": 1295767
+ },
+ {
+  "id": "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF",
+  "createdAt": "2026-08-28T18:38:03.000Z",
+  "downloads": 1289041
+ },
+ {
+  "id": "HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF",
+  "createdAt": "2026-08-17T15:15:19.000Z",
+  "downloads": 1287573
+ },
+ {
+  "id": "ggml-org/Qwen3.8-27B-GGUF",
+  "createdAt": "2026-08-14T15:18:00.000Z",
+  "downloads": 1116671
+ },
+ {
+  "id": "DavidAU/Qwen3.8-27B-Turbo-Brilliance-50X-Reasoning-Instruct-NEO-MAX-MTP-GGUF",
+  "createdAt": "2026-09-29T03:49:56.000Z",
+  "downloads": 1028107
+ },
+ {
+  "id": "ttindall/Qwen3.8-27B-Defiance-Uncensored-MTP-GGUF",
+  "createdAt": "2026-10-17T05:46:24.000Z",
+  "downloads": 1015124
+ },
+ {
+  "id": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+  "createdAt": "2026-09-26T09:42:51.000Z",
+  "downloads": 1011571
+ },
+ {
+  "id": "mradermacher/Qwen3.8-27B-Fable-5-Coding-Distilled-GGUF",
+  "createdAt": "2026-09-16T13:02:38.000Z",
+  "downloads": 991030
+ },
+ {
+  "id": "bottlecapai/ThinkingCap-Qwen3.8-27B-GGUF",
+  "createdAt": "2026-09-23T15:56:55.000Z",
+  "downloads": 965517
+ },
+ {
+  "id": "nerkyor/Qwen3.8-27B-Coder390-EfficientThink-Opus5.5-GPT6Astra-Grok4.7-DSV4Pro-K3-SFT-RLOO-MTP-DFlash2",
+  "createdAt": "2026-10-04T10:44:11.000Z",
+  "downloads": 957902
+ },
+ {
+  "id": "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+  "createdAt": "2026-09-16T18:58:46.000Z",
+  "downloads": 945180
+ },
+ {
+  "id": "lmstudio-community/Qwen3.8-27B-GGUF",
+  "createdAt": "2026-08-14T15:00:39.000Z",
+  "downloads": 916583
+ },
+ {
+  "id": "agentionai/Qwen3.8-27B-AP-GGUF",
+  "createdAt": "2026-09-22T16:21:33.000Z",
+  "downloads": 914613
+ },
+ {
+  "id": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata",
+  "createdAt": "2026-10-09T14:28:26.000Z",
+  "downloads": 908168
+ }
+]

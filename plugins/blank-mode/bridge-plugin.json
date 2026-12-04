@@ -1,0 +1,92 @@
+{
+  "id": "blank-mode",
+  "name": "空白模式",
+  "version": "1.0.1",
+  "description": "Claude 的运行档位里多一项「空白」：这条对话不带 Claude Code 的系统提示词，也不挂 bridge 的工具与说明、技能、插件、子 agent，上下文里只有工作目录的 CLAUDE.md、记忆和你指定的文件（底座从约 3 万 token 降到几百）。适合续写小说、长文整理这类对上下文和文风敏感、和写代码关系不大的事。另给普通对话一个「空白调用」工具：把一组文件放进干净的上下文问一次，结果可以直接写进文件，能在工作流里并行跑。",
+  "author": "claude-bridge",
+  "homepage": "https://github.com/Wode44398/bridge-plugins",
+  "entry": "index.mjs",
+  "category": "agent-tools",
+  "engines": { "bridge": ">=9.26", "pluginApi": 3 },
+  "permissions": ["claude.tools", "claude.control", "sandbox"],
+  "config": {
+    "systemPrompt": {
+      "type": "string", "widget": "textarea", "label": "开头的一段话", "default": "", "max": 20000,
+      "section": "空白模式里带什么",
+      "desc": "放在系统提示词最前面，后面接 CLAUDE.md、记忆和指定文件。留空 = 一个字都不加。"
+    },
+    "claudeMd": {
+      "type": "string", "label": "CLAUDE.md", "default": "project", "widget": "segmented", "section": "空白模式里带什么",
+      "enum": [
+        { "value": "project", "label": "只带这个项目的" },
+        { "value": "all", "label": "再加全局指令" },
+        { "value": "none", "label": "不带" }
+      ],
+      "desc": "这个项目的 = 从盘根到工作目录每一层的 CLAUDE.md、.claude/CLAUDE.md、CLAUDE.local.md。全局指令 = 用户目录下 .claude/CLAUDE.md，所有项目共用（里面多是写代码、跑工具的规矩），一般不要。"
+    },
+    "memory": {
+      "type": "string", "label": "记忆", "default": "index", "widget": "segmented", "section": "空白模式里带什么",
+      "enum": [
+        { "value": "index", "label": "只带索引" },
+        { "value": "all", "label": "全文" },
+        { "value": "none", "label": "不带" }
+      ],
+      "desc": "工作目录对应的 Claude 记忆目录。只带索引 = MEMORY.md；全文 = 索引、分区索引再加每一篇（只看第一层）。"
+    },
+    "memoryCap": {
+      "type": "integer", "label": "记忆全文最多放多少字", "default": 200000, "min": 10000, "max": 580000,
+      "section": "空白模式里带什么", "when": { "memory": "all" }
+    },
+    "extraFiles": {
+      "type": "array", "items": { "type": "string", "max": 1024 }, "max": 50, "label": "再放进去的文件", "default": [],
+      "section": "空白模式里带什么",
+      "desc": "每行一个，相对工作目录或绝对路径，按顺序放在最后（比如 设定集.md、伏笔台账.md）。txt 自动识别 UTF-8 / GBK。"
+    },
+    "tools": {
+      "type": "string", "label": "给 Claude 的工具", "default": "none", "widget": "segmented", "section": "工具",
+      "enum": [
+        { "value": "none", "label": "不给" },
+        { "value": "read", "label": "能读文件" },
+        { "value": "write", "label": "能读写文件" }
+      ],
+      "desc": "能读 = Read、Glob、Grep；能读写再加 Write、Edit（按会话的权限模式审批）。工具的说明本身也占上下文（几千 token）。"
+    },
+    "expandAttachments": {
+      "type": "boolean", "label": "附件里的文本文件直接展开进消息", "default": true, "section": "工具",
+      "desc": "空白模式里多半没有 Read：附上的 txt / md 这类文件把全文放进这条消息。图片照常直接给 Claude 看。"
+    },
+    "attachCap": {
+      "type": "integer", "label": "一条消息最多展开多少字", "default": 400000, "min": 10000, "max": 1500000,
+      "section": "工具", "when": { "expandAttachments": true }
+    },
+    "callTool": {
+      "type": "boolean", "label": "给普通对话「空白调用」工具", "default": true, "section": "空白调用",
+      "desc": "普通对话和工作流里的 Claude 能把一组文件放进干净的上下文问一次（工具名 mcp__blank-mode__run），回答可以直接写进文件。"
+    },
+    "callPrompt": {
+      "type": "string", "widget": "textarea", "label": "空白调用的默认系统提示词", "default": "", "max": 20000,
+      "section": "空白调用", "when": { "callTool": true },
+      "desc": "调用时没给 system 就用这段。留空 = 什么都不加。"
+    },
+    "callModel": {
+      "type": "string", "label": "空白调用默认模型", "default": "", "options": "claude.models",
+      "section": "空白调用", "when": { "callTool": true }, "desc": "留空 = 跟 bridge 默认。"
+    },
+    "callEffort": {
+      "type": "string", "label": "空白调用默认推理强度", "default": "", "options": "claude.efforts",
+      "section": "空白调用", "when": { "callTool": true }, "desc": "留空 = 跟模型默认。"
+    },
+    "callParallel": {
+      "type": "integer", "label": "同时跑几路", "default": 3, "min": 1, "max": 4, "widget": "slider",
+      "section": "空白调用", "when": { "callTool": true }
+    },
+    "callDailyUsd": {
+      "type": "number", "label": "每天最多花多少美元", "default": 0, "min": 0, "max": 10000,
+      "section": "空白调用", "when": { "callTool": true }, "desc": "按 API 价格折算。0 = 不限。"
+    },
+    "members": {
+      "type": "boolean", "label": "成员也能用空白模式", "default": false, "section": "谁能用",
+      "desc": "缺省只给服务器主机本人。成员用的是他们自己的工作目录与额度；空白调用工具只给主机。"
+    }
+  }
+}

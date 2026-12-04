@@ -3,8 +3,9 @@
 export const TOOL_NAME_CLAUDE = 'mcp__android__android';
 
 export const NUDGE_CLAUDE = '你有一个「安卓」工具（mcp__android__android，bridge 插件「安卓模拟器」提供）：操作安卓模拟器或连在 bridge 这台电脑上的真机，和用户工作区里的「安卓」卡是同一台设备，你的每一步用户都实时看得见。'
-  + '做安卓应用时走这个闭环：doctor（第一次用时）→ 没有在线设备就 start → 用你自己的 Bash 在项目里跑 gradlew assembleDebug → install 装 apk → launch → screen 核对界面 → 交互走 tap / input / scroll → 出问题看 logs（崩溃加 crash:true）→ 改代码再来。'
-  + 'UI 测试前可以 snapshot save 一份干净状态，测完 load 回去。多步界面操作（点很多屏、填表、走一遍流程）交给子 agent「android-operator」，截图不会堆满主对话。'
+  // 闭环的每一步、快照、各动作的参数在工具说明里（actions.mjs 的 ANDROID_DESCRIPTION，Claude 那边延迟加载），这里只讲什么时候用、谁来做多步操作、护栏
+  + '做安卓应用时用它装包、启动、核对界面、读日志，改完代码再来一遍（闭环的顺序和各动作见工具说明）。'
+  + '多步界面操作（点很多屏、填表、走一遍流程）交给子 agent「android-operator」，截图不会堆满主对话。'
   + '护栏：接受 SDK 许可、建 / 删虚拟设备、清应用数据、卸载应用、在真机上发短信或打电话之前，先用 AskUserQuestion 问用户；用户正在卡里亲手操作时（结果里会提醒）先停下看画面，别和用户抢。';
 
 export const NUDGE_PEER = '你有一个 bridge 插件提供的「android」工具：操作安卓模拟器或连在 bridge 这台电脑上的真机，和用户工作区里的「安卓」卡是同一台设备，你的每一步用户都实时看得见。'
