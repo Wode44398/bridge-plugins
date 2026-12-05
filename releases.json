@@ -1,5 +1,5 @@
 {
-  "seq": 4,
+  "seq": 5,
   "plugins": {
     "hello-world": [
       {
@@ -104,6 +104,19 @@
         "size": 538493,
         "date": "2026-12-04",
         "notes": "Media Studio 的本机出图模型 Qwen Image 2.1 并进插件，和文本模型共用一块显卡：出图时没加载就自动加载，显卡上在跑文本模型会等它手上那条回答做完再换，出图时也不会被打断；显卡卡片显示出图进度，图像模型的精度、显存卸载、VAE 分块在这里调；Windows 电脑可以在「添加模型 › 图像模型」里一键安装。「添加模型 › 已在跑的服务」能认出 vLLM 和 SGLang；电脑跑不动推荐的模型时直说原因。需要 bridge 9.80 以上。"
+      },
+      {
+        "version": "0.2.1",
+        "engines": {
+          "bridge": ">=9.80",
+          "pluginApi": 3
+        },
+        "restart": false,
+        "url": "https://github.com/Wode44398/bridge-plugins/releases/download/local-models-v0.2.1/local-models-0.2.1.zip",
+        "sha256": "d635f18c18be74664d0c9b736ddd3cfe3d7289939033c9c4062dec5a88cdbbfa",
+        "size": 541810,
+        "date": "2026-12-05",
+        "notes": "「引擎 › llama.cpp」的版本列表不再被长备注挤乱：右边只写来历，CUDA 包带上版本号（如 CUDA 13.5），装的时候退过档另起一行说明。装 llama.cpp 更稳：刚试运行完的目录被系统或杀毒软件短暂占着时，等一会儿再挪到位，不会再因此退到次一档的包；装好后清掉下载缓存。装好最新版后不再提示「GitHub 上有新版」。"
       }
     ]
   }
