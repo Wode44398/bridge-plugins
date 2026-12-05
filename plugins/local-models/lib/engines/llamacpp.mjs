@@ -1,6 +1,8 @@
 // llama.cpp 引擎：插件直接拼 llama-server 的参数（不再经 E:\LLM\start-qwen.bat）。
 // start-qwen.bat 里的每个开关都是登记表字段：
 //   -m 模型   --mmproj 识图模块（launch.vision）   -md 草稿 + --spec-type draft-mtp|draft-dflash + --spec-draft-n-max（launch.spec / specN）
+//   （MTP 层在主文件里的模型——meta.mtpBuiltin，Qwen4——不带 -md）
+//   -ot per_layer_token_embd=CPU（meta.pleBytes > 0：Qwen4 的 n-gram 表留在内存）
 //   -c 上下文   --cache-type-k / -v（launch.kv：q8_0 / q8q4 = K q8 V q4 / q4_0 / f16）   -ngl   -fa 1   --jinja   --reasoning-preserve
 //   --parallel   --temp / --top-p / --top-k / --min-p（模型登记的采样，作为服务端默认；请求里没带时路由也会补）
 //   --host 127.0.0.1 --port   --log-file（脱离进程树起的进程没有标准输出可接）
@@ -36,6 +38,7 @@ export function buildArgs(model, engine, { port, logFile, templatesDir } = {}) {
   const a = ['-m', f.model];
   if (l.vision && f.mmproj) a.push('--mmproj', f.mmproj);
   if (l.spec === 'mtp' && f.draft) a.push('-md', f.draft, '--spec-type', 'draft-mtp', '--spec-draft-n-max', String(l.specN || 3));
+  else if (l.spec === 'mtp' && builtinMtp(model)) a.push('--spec-type', 'draft-mtp', '--spec-draft-n-max', String(l.specN || 2));
   else if (l.spec === 'dflash' && f.dflash) a.push('-md', f.dflash, '--spec-type', 'draft-dflash', '--spec-draft-n-max', String(l.specN || 3));
   const [k, v] = KV_ARGS[l.kv] || KV_ARGS.q8_0;
   a.push('--parallel', String(l.parallel || 1), '-c', String(l.ctx || 32768), '-ngl', String(l.ngl ?? 999), '-fa', '1',
@@ -49,8 +52,16 @@ export function buildArgs(model, engine, { port, logFile, templatesDir } = {}) {
   if (s.min_p != null) a.push('--min-p', String(s.min_p));
   a.push('--host', '127.0.0.1', '--port', String(port));
   if (logFile) a.push('--log-file', logFile);
+  // n-gram 表（Qwen4 的 per_layer_token_embd，IQ4_NL 也有 11.5 GB）钉在内存：-ngl 999 不会把它搬进显存，
+  // llama.cpp 再按 --lazy-mode（默认对 4 GiB 以上的表开）从盘上按需读行。额外参数里自己写了这张表的放法就不加。
+  if (model.meta?.pleBytes > 0 && !/per_layer_token_embd/.test(l.extra || '')) a.push('-ot', 'per_layer_token_embd=CPU');
   if (l.extra) a.push(...splitArgs(l.extra));
   return a;
+}
+
+/** MTP 层就在模型文件里（GGUF 头里有 nextn 张量），不用另挂草稿文件。 */
+export function builtinMtp(model) {
+  return !model?.files?.draft && !!model?.meta?.mtpBuiltin;
 }
 
 export function requiredFiles(model, engine, { templatesDir } = {}) {
@@ -59,7 +70,7 @@ export function requiredFiles(model, engine, { templatesDir } = {}) {
   const out = [exeOf(engine), f.model];
   if (l.vision && f.mmproj) out.push(f.mmproj);
   if (l.vision && !f.mmproj) out.push(path.join(path.dirname(f.model || ''), '（识图模块）'));
-  if (l.spec === 'mtp') out.push(f.draft || path.join(path.dirname(f.model || ''), '（MTP 草稿头）'));
+  if (l.spec === 'mtp' && !builtinMtp(model)) out.push(f.draft || path.join(path.dirname(f.model || ''), '（MTP 草稿头）'));
   if (l.spec === 'dflash') out.push(f.dflash || path.join(path.dirname(f.model || ''), '（DFlash 草稿模型）'));
   const tpl = model.meta?.template?.override;
   if (tpl && templatesDir) out.push(path.join(templatesDir, path.basename(tpl)));

@@ -239,7 +239,8 @@ export async function remoteGguf(hub, repo, file, net = {}, { totalSize } = {}) 
         for await (const c of r.res) { chunks.push(c); got += c.length; if (got >= n) { r.res.destroy(); break; } }
         return Buffer.concat(chunks).subarray(0, n);
       });
-      const raw = await readGgufBuffer(buf, { totalSize, tensors: false });
+      // 张量表也读（读到哪算哪）：认 MTP 层是不是在主文件里、n-gram 表在哪个分片
+      const raw = await readGgufBuffer(buf, { totalSize, tensors: true });
       return describeGguf(raw, { file, sizeBytes: totalSize ?? null });
     } catch (e) { lastErr = e; if (e?.status) break; }
   }

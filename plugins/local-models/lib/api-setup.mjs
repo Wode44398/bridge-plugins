@@ -46,7 +46,9 @@ export async function recordFromGguf({ id, label, file, mmproj, draft, dflash, i
   const think = thinking || guessThinking(g.chatTemplate);
   const sizes = { model: g.sizeBytes };
   for (const [k, p] of Object.entries({ mmproj, draft, dflash })) if (p) { try { sizes[k] = statSync(p).size; } catch { /* 文件不在 */ } }
-  const base = { ctx: 32768, kv: 'q8_0', vision: !!mmproj, spec: draft ? 'mtp' : dflash ? 'dflash' : 'off', specN: 3, ngl: 999, parallel: 1, extra: '' };
+  // MTP 层在主文件里（Qwen4）：默认开，草稿 2 个（Unsloth 实测 3 个起在写文章时反而变慢）
+  const builtinMtp = !draft && !!g.mtpBuiltin;
+  const base = { ctx: 32768, kv: 'q8_0', vision: !!mmproj, spec: draft || builtinMtp ? 'mtp' : dflash ? 'dflash' : 'off', specN: builtinMtp ? 2 : 3, ngl: 999, parallel: 1, extra: '' };
   const rec = {
     id, label: label || g.name || path.basename(file, '.gguf'), kind: 'llamacpp', engine,
     files: { model: file, ...(mmproj ? { mmproj } : {}), ...(draft ? { draft } : {}), ...(dflash ? { dflash } : {}) },
@@ -58,6 +60,7 @@ export async function recordFromGguf({ id, label, file, mmproj, draft, dflash, i
     meta: {
       arch: g.arch, params: g.params, quant: g.quant, sizeBytes: g.sizeBytes, ctxTrain: g.ctxTrain, layers: g.layers,
       kvLayers: g.kvLayers, kvHeads: g.kvHeads, headDim: g.headDim, valueDim: g.valueDim, embd: g.embd, fileSizes: sizes,
+      ...(g.mtpBuiltin ? { mtpBuiltin: true } : {}), ...(g.pleBytes ? { pleBytes: g.pleBytes } : {}),
       ...(source ? { source } : { source: { hub: 'local' } }),
     },
   };
@@ -333,11 +336,18 @@ export async function registerSetupRoutes(ctx, deps) {
     // 读一个量化的头（取最小的那个，省流量）拿层数、KV 结构，用来估每个量化放不放得下
     let head = null;
     try { head = await S.remoteGguf(hub, repo, g.quants[0].files[0], net(), { totalSize: g.quants[0].bytes }); } catch { /* 读不到就只按文件大小估 */ }
+    // Qwen4 这类：n-gram 表单独放在每个量化的最后一个分片、运行时留在内存。读一个量化最后一片的头确认，
+    // 确认了就按「最后一片的大小」从每个分片量化的显存估算里扣掉（不扣的话 32 GB 卡上 4 位版都显示放不下）
+    let pleLast = false;
+    const multi = head ? g.quants.find((q) => q.files.length > 1) : null;
+    if (multi) { try { pleLast = (await S.remoteGguf(hub, repo, multi.files.at(-1), net())).pleBytes > 0; } catch { /* 读不到就不扣 */ } }
+    const sizeOf = (p) => files.find((f) => f.path === p)?.size || 0;
     const doc = await doctorOrQuick();
     const avail = R.list(doc).availMiB;
     const mmproj = g.acc.filter((a) => a.role === 'mmproj').sort((a, b) => Number(/(?<!b)f16/i.test(b.path)) - Number(/(?<!b)f16/i.test(a.path)))[0];
     const quants = g.quants.filter((q) => !/^(BF16|F16|F32)$/i.test(q.q) || g.quants.length < 3).map((q) => {
-      const est = vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params }, sizes: { model: q.bytes, mmproj: mmproj?.bytes } }, { ...launch, vision: !!mmproj && launch.vision });
+      const pleBytes = pleLast && q.files.length > 1 ? sizeOf(q.files.at(-1)) : 0;
+      const est = vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params, pleBytes }, sizes: { model: q.bytes, mmproj: mmproj?.bytes } }, { ...launch, vision: !!mmproj && launch.vision });
       return { q: q.q, files: q.files, gb: q.gb, bytes: q.bytes, sha256: q.sha256, est: est.total, verdict: vram.verdict(est.total, avail, avail >= 15000 ? 1536 : 768) };
     });
     const fitting = quants.filter((q) => q.verdict === 'ok');
@@ -348,7 +358,8 @@ export async function registerSetupRoutes(ctx, deps) {
       repo, hub, label: head?.name || info?.baseModel || repo.split('/')[1].replace(/-GGUF$/i, ''), arch: head?.arch || info?.arch || null,
       official: S.isOfficialRepo(repo, info?.baseModel), license: info?.license || null, gated: !!info?.gated, updatedAt: info?.updatedAt || null,
       ctxTrain: head?.ctxTrain || null, thinking: head ? guessThinking(head.chatTemplate) : null, availMiB: avail,
-      quants, acc: g.acc.map((a) => ({ k: a.k, role: a.role, path: a.path, gb: a.gb, bytes: a.bytes, sha256: a.sha256 })),
+      // MTP 层已经在主文件里（Qwen4）：仓库里单放的 MTP 头不用再下
+      quants, acc: g.acc.filter((a) => !(head?.mtpBuiltin && a.role === 'mtp')).map((a) => ({ k: a.k, role: a.role, path: a.path, gb: a.gb, bytes: a.bytes, sha256: a.sha256 })),
     };
   }
 

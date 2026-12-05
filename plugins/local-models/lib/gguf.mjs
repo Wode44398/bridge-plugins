@@ -15,6 +15,20 @@ const FTYPE = {
   29: 'IQ2_M', 30: 'IQ4_XS', 31: 'IQ1_M', 32: 'BF16', 36: 'TQ1_0', 37: 'TQ2_0', 38: 'MXFP4',
 };
 
+// ggml 张量类型 → [每块元素数, 每块字节]：算单个张量占多少字节（n-gram 表要知道多大，显存估算才能把它扣掉）
+const GGML_TYPE = {
+  0: [1, 4], 1: [1, 2], 2: [32, 18], 3: [32, 20], 6: [32, 22], 7: [32, 24], 8: [32, 34], 9: [32, 36],
+  10: [256, 84], 11: [256, 110], 12: [256, 144], 13: [256, 176], 14: [256, 210], 15: [256, 292],
+  16: [256, 66], 17: [256, 74], 18: [256, 98], 19: [256, 50], 20: [32, 18], 21: [256, 110], 22: [256, 82], 23: [256, 136],
+  24: [1, 1], 25: [1, 2], 26: [1, 4], 27: [1, 8], 28: [1, 8], 29: [256, 56], 30: [1, 2], 34: [256, 54], 35: [256, 66], 39: [32, 17],
+};
+function tensorBytes(type, n) {
+  const t = GGML_TYPE[type];
+  return t ? Math.ceil(n / t[0]) * t[1] : null;
+}
+// 留在内存里的 n-gram 表（Qwen4 的 per-layer n-gram embedding，llama.cpp 里叫 per_layer_token_embd）
+const PLE_RE = /^per_layer_token_embd\b/;
+
 // 文件名里的量化名（社区版常比 file_type 更准，例如 Unsloth 的 UD-Q4_K_XL 在头里只记 Q4_K_M）
 const QUANT_RE = /(UD-)?(IQ[1-4]_(?:XXS|XS|S|M|NL)(?:_XL)?|Q[2-8]_K(?:_XL|_[SML])?|Q[4-8]_[01]|MXFP4(?:_MOE)?|BF16|F16|F32|TQ[12]_0)/i;
 
@@ -101,18 +115,22 @@ async function parseRaw(r, size, tensors) {
     kv[key] = await r.value(t, true);
   }
   let paramCount = null;
+  // pleBytes：n-gram 表的字节数（算不出类型宽度时记 null）；nextn：自带 MTP 层的张量数（Qwen4 的 MTP 头就在主文件里）
+  let pleBytes = 0; let nextn = 0;
   if (tensors) {
     try {
       paramCount = 0;
       for (let i = 0; i < nTensors; i++) {
-        await r.str(); const nd = await r.u32(); let p = 1;
+        const name = await r.str(); const nd = await r.u32(); let p = 1;
         for (let d = 0; d < nd; d++) p *= await r.u64();
-        await r.u32(); await r.u64(); // 类型、偏移
+        const type = await r.u32(); await r.u64(); // 类型、偏移
         paramCount += p;
+        if (PLE_RE.test(name)) { const b = tensorBytes(type, p); pleBytes = b == null || pleBytes == null ? null : pleBytes + b; }
+        if (name.includes('.nextn.')) nextn++;
       }
     } catch (e) { if (!r.partial) throw e; paramCount = null; } // 只拿到文件开头一段（远程读头）时张量表可能不全
   }
-  return { version, nTensors, kv, paramCount, headerBytes: r.offset, fileBytes: size };
+  return { version, nTensors, kv, paramCount, pleBytes, nextn, headerBytes: r.offset, fileBytes: size };
 }
 
 export async function readGgufRaw(file, { tensors = true } = {}) {
@@ -176,6 +194,14 @@ export async function readGguf(file) {
   if (parts.length > 1) {
     sizeBytes = 0;
     for (const p of parts) { try { sizeBytes += (await stat(p)).size; } catch { sizeBytes = null; break; } }
+    // 其余分片只读张量表：Qwen4 的 n-gram 表单独放在最后一片，MTP 层也可能不在第一片
+    for (const p of parts.slice(1)) {
+      try {
+        const r = await readGgufRaw(p);
+        raw.pleBytes = r.pleBytes == null || raw.pleBytes == null ? null : raw.pleBytes + r.pleBytes;
+        raw.nextn += r.nextn;
+      } catch { /* 分片不在或读不了：按已读到的算 */ }
+    }
   }
   return describeGguf(raw, { file: first, sizeBytes, nParts: parts.length });
 }
@@ -221,6 +247,10 @@ export function describeGguf(raw, { file = '', sizeBytes = null, nParts = 1 } = 
     sampling: pickSampling(kv),
     // 主模型里自带的 MTP 层数（Qwen3.5+ 的 nextn_predict_layers）；MTP 头另放文件时也会有这个数
     mtpLayers: arch ? kv[`${arch}.nextn_predict_layers`] ?? 0 : 0,
+    // MTP 层的权重就在这个模型文件里（Qwen4）：投机解码不用另挂 -md
+    mtpBuiltin: (raw.nextn || 0) > 0,
+    // 留在内存的 n-gram 表多大（字节；没有就是 0，算不出是 null）：不占显存
+    pleBytes: raw.pleBytes === undefined ? 0 : raw.pleBytes,
     license: kv['general.license'] || null,
     quantizedBy: kv['general.quantized_by'] || null,
     splitCount,

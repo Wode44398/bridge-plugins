@@ -40,11 +40,18 @@ function tierDef(tier) {
   return t.same ? loadList().tiers[t.same] : t;
 }
 
-function sizesOf(e) { return { model: e.files.model?.size, mmproj: e.files.mmproj?.size, draft: e.files.draft?.size }; }
+// 分片模型（Qwen4 这类：files.shards 是第一片之后的各片，最后一片是留在内存的 n-gram 表）：权重按各片之和算
+const shardsOf = (e) => (Array.isArray(e.files.shards) ? e.files.shards : []);
+const modelBytes = (e) => (e.files.model?.size || 0) + shardsOf(e).reduce((s, f) => s + (f.size || 0), 0);
+/** 清单条目里所有文件（第一片、其余分片、识图、草稿），给核对与登记来源用。 */
+export function allFiles(e) {
+  return [e.files.model, ...shardsOf(e), e.files.mmproj, e.files.draft].filter((f) => f && f.path);
+}
+function sizesOf(e) { return { model: modelBytes(e), mmproj: e.files.mmproj?.size, draft: e.files.draft?.size }; }
 
 /** 这条推荐在给定可用显存下的启动参数：先降上下文，再关投机解码，再关识图。 */
 export function fitLaunch(e, availMiB, { margin = 1536 } = {}) {
-  const model = { meta: { ...e.meta, sizeBytes: e.files.model.size }, sizes: sizesOf(e) };
+  const model = { meta: { ...e.meta, sizeBytes: modelBytes(e) }, sizes: sizesOf(e) };
   let l = { ...e.launch };
   const fits = (x) => estimate(model, x).total + margin <= availMiB;
   const tryCtx = (base) => {
@@ -110,7 +117,7 @@ export function list(hw = {}, opts = {}) {
 /** 推荐条目 → 下载任务（download.queue 的入参）。hub：'ms' | 'hf'；dir：模型总目录。 */
 export function toDownload(e, { hub = 'ms', dir, withMmproj = true, withDraft = true } = {}) {
   const folder = e.repo[hub === 'hf' ? 'hf' : 'ms'].split('/')[1].replace(/-GGUF$/i, '');
-  const files = [{ ...e.files.model, role: 'model' }];
+  const files = [{ ...e.files.model, role: 'model' }, ...shardsOf(e).map((f) => ({ ...f, role: 'shard' }))];
   if (withMmproj && e.files.mmproj) files.push({ ...e.files.mmproj, role: 'mmproj' });
   if (withDraft && e.files.draft) files.push({ ...e.files.draft, role: 'draft' });
   return { hub: hub === 'hf' ? 'hf' : 'ms', repo: e.repo[hub === 'hf' ? 'hf' : 'ms'], dir: path.join(dir, folder), files, label: e.label, modelId: e.id, extra: { entryId: e.id } };
@@ -123,11 +130,11 @@ export function toDownload(e, { hub = 'ms', dir, withMmproj = true, withDraft = 
 export function toRecord(e, { paths, engine = '', launch, hub = 'ms' } = {}) {
   const l = { ...(launch || e.launch) };
   if (!paths?.mmproj) l.vision = false;
-  if (!paths?.draft && l.spec === 'mtp') l.spec = 'off';
+  if (!paths?.draft && l.spec === 'mtp' && !e.meta?.mtpBuiltin) l.spec = 'off';   // MTP 层在主文件里的不用草稿文件
   return {
     id: e.id, label: e.label, kind: 'llamacpp', engine,
     files: { model: paths.model, ...(paths.mmproj ? { mmproj: paths.mmproj } : {}), ...(paths.draft ? { draft: paths.draft } : {}) },
-    launch: { ctx: l.ctx, kv: l.kv || 'q8_0', vision: !!l.vision, spec: l.spec || 'off', specN: l.specN || 3, ngl: 999, parallel: 1, extra: '' },
+    launch: { ctx: l.ctx, kv: l.kv || 'q8_0', vision: !!l.vision, spec: l.spec || 'off', specN: l.specN || (e.meta?.mtpBuiltin ? 2 : 3), ngl: 999, parallel: 1, extra: '' },
     sampling: { temperature: e.sampling?.temperature ?? null, top_p: e.sampling?.top_p ?? null, top_k: e.sampling?.top_k ?? null, min_p: e.sampling?.min_p ?? null },
     thinking: { template: e.thinking.template, efforts: e.thinking.efforts, def: e.thinking.def },
     maxOut: e.maxOut,
@@ -135,11 +142,11 @@ export function toRecord(e, { paths, engine = '', launch, hub = 'ms' } = {}) {
     aliases: [],
     userTuned: false,
     meta: {
-      ...e.meta, sizeBytes: e.files.model.size,
+      ...e.meta, sizeBytes: modelBytes(e),
       fileSizes: sizesOf(e),
       source: {
         hub: hub === 'hf' ? 'huggingface' : 'modelscope', repo: e.repo[hub === 'hf' ? 'hf' : 'ms'],
-        files: Object.values(e.files).map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+        files: allFiles(e).map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
         official: e.official, publishedAt: e.publishedAt, checkedAt: new Date().toISOString(),
         templateRepo: e.baseRepo || null, recommendId: e.id,
       },

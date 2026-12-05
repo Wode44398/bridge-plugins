@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "updatedAt": "2026-12-04T05:41:56.839Z",
+  "updatedAt": "2026-12-05T10:17:03.269Z",
   "note": "本机模型推荐清单：每一项都在 ModelScope 与 Hugging Face 上用接口核过文件名、大小与 sha256（两边一致才收）。由 test/live-check.mjs recommend --write 生成。",
   "tiers": {
     "cpu": {
@@ -45,6 +45,7 @@
     "32g+": {
       "default": "qwen3.8-27b",
       "more": [
+        "qwen4-35b-a3b",
         "qwen3.6-35b-a3b",
         "gpt-oss-20b",
         "qwen3.5-9b-q8"
@@ -788,6 +789,83 @@
       "maxOut": 32768,
       "tested": [],
       "verifiedAt": "2026-12-04T05:41:56.838Z"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "label": "Qwen4 35B-A3B",
+      "note": "32 GB 卡上最快的强模型：混合专家每个字只动约 4B，能看图、MTP 投机解码；另要约 12 GB 内存放 n-gram 表",
+      "repo": {
+        "ms": "unsloth/Qwen4-35B-A3B-GGUF",
+        "hf": "unsloth/Qwen4-35B-A3B-GGUF"
+      },
+      "official": false,
+      "quantizedBy": "Unsloth",
+      "baseRepo": "Qwen/Qwen4-35B-A3B",
+      "files": {
+        "model": {
+          "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+          "size": 23664328800,
+          "sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76"
+        },
+        "shards": [
+          {
+            "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            "size": 11520258240,
+            "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+          }
+        ],
+        "mmproj": {
+          "path": "mmproj-F16.gguf",
+          "size": 899283200,
+          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+        }
+      },
+      "size": 36083870240,
+      "publishedAt": "2026-12-04T03:32:05.000Z",
+      "repoCreatedAt": "2026-12-03T04:11:31.000Z",
+      "license": "apache-2.0",
+      "gated": false,
+      "minEngine": "b12972",
+      "meta": {
+        "arch": "qwen4exp",
+        "params": "256x23B",
+        "quant": "UD-Q4_K_M",
+        "ctxTrain": 1048576,
+        "layers": 41,
+        "kvLayers": 10,
+        "kvHeads": 2,
+        "headDim": 256,
+        "valueDim": 256,
+        "embd": 2048,
+        "mtpBuiltin": true,
+        "pleBytes": 11520258240
+      },
+      "thinking": {
+        "template": "qwen4",
+        "efforts": [
+          "off",
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "def": "high"
+      },
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "launch": {
+        "ctx": 131072,
+        "kv": "q8_0",
+        "vision": true,
+        "spec": "mtp",
+        "specN": 2
+      },
+      "maxOut": 32768,
+      "tested": [],
+      "verifiedAt": "2026-12-05T10:17:03.269Z"
     }
   ]
 }

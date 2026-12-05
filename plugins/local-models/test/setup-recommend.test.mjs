@@ -20,8 +20,8 @@ test('内置清单：每档都有默认、每个文件都有大小与 sha256、�
   }
   for (const m of l.models) {
     assert.ok(m.repo.ms && m.repo.hf, m.id);
-    for (const f of Object.values(m.files)) { assert.match(f.sha256, /^[0-9a-f]{64}$/, `${m.id} ${f.path}`); assert.ok(f.size > 0); }
-    assert.ok(['qwen38', 'enable_thinking', 'reasoning_effort', 'none'].includes(m.thinking.template));
+    for (const f of R.allFiles(m)) { assert.match(f.sha256, /^[0-9a-f]{64}$/, `${m.id} ${f.path}`); assert.ok(f.size > 0); }
+    assert.ok(['qwen38', 'qwen4', 'enable_thinking', 'reasoning_effort', 'none'].includes(m.thinking.template));
     assert.ok(Array.isArray(m.tested));
     assert.equal(typeof m.official, 'boolean');
     assert.match(m.minEngine, /^b\d+$/);

@@ -38,6 +38,12 @@ const SPEC = [
   { id: 'qwen3.8-27b', label: 'Qwen3.8 27B', repo: 'unsloth/Qwen3.8-27B-GGUF', model: 'Qwen3.8-27B-UD-Q4_K_XL.gguf', mmproj: 'mmproj-F16.gguf', draft: 'MTP/mtp-Qwen3.8-27B-Q4_0.gguf', launch: { ctx: 131072, kv: 'q8_0', vision: true, spec: 'mtp', specN: 3 }, maxOut: 32768, sampling: QWEN_SAMPLING, note: '24–32 GB 卡的主力：能看图、带投机解码，生成快一倍',
     tested: [{ hw: 'RTX 5090 32 GB · Windows 11', engine: 'llama.cpp b11435 CUDA', ctx: 131072, result: '生成 100–180 字/秒（MTP n=3），难题集 41–43/46', note: '测的是 2026-08 下载的文件（17,559,178,144 字节）；作者 11-12 重传（UD3.1）后的新文件没复测' }] },
   { id: 'qwen3.6-35b-a3b', label: 'Qwen3.6 35B-A3B', repo: 'unsloth/Qwen3.6-35B-A3B-GGUF', model: 'Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf', mmproj: 'mmproj-F16.gguf', launch: { ctx: 65536, kv: 'q8_0', vision: true, spec: 'off' }, maxOut: 32768, sampling: QWEN_SAMPLING, note: '混合专家，每个字只动 3B 参数，生成很快；要 24 GB 以上' },
+  // Qwen4：两个分片，第二片是 11.5 GB 的 n-gram 表（运行时留在内存，不占显存）；MTP 层在第一片里。llama.cpp b12972 起才认 qwen4exp。
+  // 选 UD-Q4_K_M 不选 UD-Q4_K_XL：KLD 0.0387 对 0.0375（top-1 一样），小 1 GB，32 GB 卡上桌面常驻占 4–7 GB 时余量更稳。
+  { id: 'qwen4-35b-a3b', label: 'Qwen4 35B-A3B', repo: 'unsloth/Qwen4-35B-A3B-GGUF', model: 'UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf', shards: ['UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf'], mmproj: 'mmproj-F16.gguf',
+    pleLastShard: true, minEngine: 'b12972', launch: { ctx: 131072, kv: 'q8_0', vision: true, spec: 'mtp', specN: 2 }, maxOut: 32768, sampling: QWEN_SAMPLING,
+    note: '32 GB 卡上最快的强模型：混合专家每个字只动约 4B，能看图、MTP 投机解码；另要约 12 GB 内存放 n-gram 表',
+    tested: [] },
 ];
 const TIERS = {
   cpu: { default: 'qwen3.5-2b', more: ['qwen3.5-0.8b', 'qwen3.5-4b', 'qwen3-4b'] },
@@ -45,7 +51,7 @@ const TIERS = {
   '12g': { default: 'qwen3.5-9b-q6', more: ['qwen3.5-9b-q4', 'qwen3.5-4b'] },
   '16g': { default: 'qwen3.5-9b-q8', more: ['qwen3.8-27b-iq3', 'gpt-oss-20b', 'qwen3.5-9b-q6'] },
   '24g': { default: 'qwen3.8-27b', more: ['qwen3.8-27b-iq3', 'gpt-oss-20b', 'qwen3.5-9b-q8'] },
-  '32g+': { default: 'qwen3.8-27b', more: ['qwen3.6-35b-a3b', 'gpt-oss-20b', 'qwen3.5-9b-q8'] },
+  '32g+': { default: 'qwen3.8-27b', more: ['qwen4-35b-a3b', 'qwen3.6-35b-a3b', 'gpt-oss-20b', 'qwen3.5-9b-q8'] },
   // Mac：统一内存里能给 GPU 的大约 2/3–3/4，按能用的量对到上面的档
   'mac-8': { same: 'cpu' }, 'mac-16': { same: '8g' }, 'mac-24': { same: '16g' }, 'mac-32': { same: '24g' }, 'mac-64': { same: '32g+' }, 'mac-128': { same: '32g+' },
 };
@@ -64,9 +70,19 @@ async function buildEntry(sp) {
     return { path: p, size: a.size, sha256: a.sha256 };
   };
   const files = { model: pick(sp.model) };
+  if (sp.shards?.length) files.shards = sp.shards.map(pick);
   if (sp.mmproj) files.mmproj = pick(sp.mmproj);
   if (sp.draft) files.draft = pick(sp.draft);
-  const head = await S.remoteGguf('ms', sp.repo, sp.model, net, { totalSize: files.model.size });
+  const total = files.model.size + (files.shards || []).reduce((s, f) => s + f.size, 0);
+  const head = await S.remoteGguf('ms', sp.repo, sp.model, net, { totalSize: total });
+  // n-gram 表在最后一片：读那一片的头确认，字节数按那一片的大小记
+  let pleBytes = 0;
+  if (sp.pleLastShard) {
+    const last = files.shards.at(-1);
+    const tail = await S.remoteGguf('ms', sp.repo, last.path, net);
+    if (!(tail.pleBytes > 0)) throw new Error(`${sp.repo}/${last.path}：最后一片里没有 n-gram 表`);
+    pleBytes = last.size;
+  }
   // 主文件在 ModelScope 上的提交时间 = 现在这份文件是什么时候传的
   const msRaw = await S.getJson(`https://www.modelscope.cn/api/v1/models/${sp.repo}/repo/files?Revision=master&Recursive=true`, { proxy: '' });
   const committed = msRaw.Data.Files.find((f) => f.Path === sp.model)?.CommittedDate;
@@ -76,13 +92,14 @@ async function buildEntry(sp) {
     repo: { ms: sp.repo, hf: sp.repo }, official, quantizedBy: head.quantizedBy || sp.repo.split('/')[0],
     baseRepo: hfInfo.baseModel || null,
     files,
-    size: Object.values(files).reduce((s, f) => s + f.size, 0),
+    size: [files.model, ...(files.shards || []), files.mmproj, files.draft].filter(Boolean).reduce((s, f) => s + f.size, 0),
     publishedAt: committed ? new Date(committed * 1000).toISOString() : hfInfo.updatedAt,
     repoCreatedAt: hfInfo.createdAt,
     license: hfInfo.license || msInfo?.license || head.license || null,
     gated: !!hfInfo.gated,
-    minEngine: MIN_ENGINE,
-    meta: { arch: head.arch, params: head.params, quant: head.quant, ctxTrain: head.ctxTrain, layers: head.layers, kvLayers: head.kvLayers, kvHeads: head.kvHeads, headDim: head.headDim, valueDim: head.valueDim, embd: head.embd },
+    minEngine: sp.minEngine || MIN_ENGINE,
+    meta: { arch: head.arch, params: head.params, quant: head.quant, ctxTrain: head.ctxTrain, layers: head.layers, kvLayers: head.kvLayers, kvHeads: head.kvHeads, headDim: head.headDim, valueDim: head.valueDim, embd: head.embd,
+      ...(head.mtpBuiltin ? { mtpBuiltin: true } : {}), ...(pleBytes ? { pleBytes } : {}) },
     thinking: guessThinking(head.chatTemplate),
     sampling: sp.sampling,
     launch: { ...sp.launch, ctx: Math.min(sp.launch.ctx, head.ctxTrain || sp.launch.ctx) },
@@ -93,9 +110,14 @@ async function buildEntry(sp) {
 }
 
 async function recommend(write) {
+  // --only <id,…>：只重核这几项，别的条目原样留在清单里（不必把整张清单都重新核一遍）
+  const oi = rest.indexOf('--only');
+  const only = oi >= 0 ? new Set(String(rest[oi + 1] || '').split(',').filter(Boolean)) : null;
   if (write) {
+    const prev = only ? JSON.parse(readFileSync(RECO, 'utf8')).models : [];
     const models = []; const skipped = [];
     for (const sp of SPEC) {
+      if (only && !only.has(sp.id)) { const keep = prev.find((m) => m.id === sp.id); if (keep) models.push(keep); continue; }
       try { const e = await buildEntry(sp); models.push(e); console.log('收', e.id, e.files.model.path, (e.size / 1e9).toFixed(2) + ' GB', e.official ? '官方' : '社区', e.publishedAt.slice(0, 10), e.thinking.template); } catch (e) { skipped.push({ id: sp.id, why: e.message }); console.log('不收', sp.id, e.message); }
     }
     const ids = new Set(models.map((m) => m.id));
@@ -110,7 +132,7 @@ async function recommend(write) {
     for (const hub of ['ms', 'hf']) {
       try {
         const files = await S.listFiles(hub, m.repo[hub], net);
-        for (const [role, f] of Object.entries(m.files)) {
+        for (const [role, f] of Object.entries(m.files).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x, i) => [`${k}[${i}]`, x]) : [[k, v]]))) {
           const r = files.find((x) => x.path === f.path);
           if (!r) { bad++; console.log('✗', hub, m.id, role, '不在了'); continue; }
           if (r.size !== f.size || r.sha256 !== f.sha256) { bad++; console.log('✗', hub, m.id, role, '变了（作者重新上传？）'); continue; }

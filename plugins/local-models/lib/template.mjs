@@ -25,12 +25,28 @@ export function repoFromUrl(u) {
 export function guessThinking(tpl) {
   const t = String(tpl || '');
   if (!t) return { template: 'none', efforts: [], def: '' };
+  // Qwen4 系：模板自己列了一组认的档位（reasoning_effort not in ('xhigh', 'high', 'low', 'off')），列表外的值直接 raise_exception。
+  // 没有 medium、有 off 和 high 的就是它；默认档从「… else 'high'」里读。
+  const allowed = effortTuple(t);
+  if (allowed && allowed.includes('off') && allowed.includes('high') && !allowed.includes('medium')) {
+    const efforts = ['off', 'low', 'high', 'xhigh'].filter((e) => allowed.includes(e));
+    const d = t.match(/reasoning_effort\s+if\s+reasoning_effort\s+is\s+not\s+none\s+else\s+['"](\w+)['"]/);
+    return { template: 'qwen4', efforts, def: d && efforts.includes(d[1]) ? d[1] : 'high' };
+  }
   // Qwen3.8 系：chat_template_kwargs 里的 reasoning_effort（low / medium / xhigh）+ enable_thinking
   if (/reasoning_effort/.test(t) && /enable_thinking/.test(t)) return { template: 'qwen38', efforts: ['off', 'low', 'medium', 'xhigh'], def: 'medium' };
   // gpt-oss 这类：顶层 reasoning_effort（low / medium / high），关不掉
   if (/reasoning_effort/.test(t)) return { template: 'reasoning_effort', efforts: ['low', 'medium', 'high'], def: 'medium' };
   if (/enable_thinking/.test(t)) return { template: 'enable_thinking', efforts: ['off', 'medium'], def: 'medium' };
   return { template: 'none', efforts: [], def: '' };
+}
+
+/** 模板里「reasoning_effort not in (…)」列出的档位；没有这种写法回 null。 */
+function effortTuple(t) {
+  const m = t.match(/reasoning_effort\s+not\s+in\s*[([]([^)\]]*)[)\]]/);
+  if (!m) return null;
+  const vals = [...m[1].matchAll(/['"]([\w-]+)['"]/g)].map((x) => x[1].toLowerCase());
+  return vals.length ? vals : null;
 }
 
 // 第一处不同（给 note 用）：规范化后逐字比，前后各取一小段

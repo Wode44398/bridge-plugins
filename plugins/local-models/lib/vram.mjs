@@ -13,6 +13,8 @@
 //   其余从 GGUF 头推：权重 ≈ 文件大小（保守：词嵌入其实留在内存里），KV = 有 KV 的层 × KV 头 × (K 维 + V 维) × 每元素字节，
 //   再乘 1.3 加 4 MiB/1k（计算缓冲随上下文涨；用 27B 的实测反推的系数）。混合注意力（Qwen3.5+ 的线性注意力层）
 //   只算有 KV 的那几层；推不出层数就按全部层算（偏大、保守）。
+//   Qwen4：n-gram 表（meta.pleBytes，单独一个分片）由 llama.cpp 留在内存，不算显存；MTP 层在主文件里（meta.mtpBuiltin），
+//   投机解码只多草稿那一路的缓存与计算缓冲（先按 600 MiB，加载后有校准就用实测）。
 //   校准：加载后量到的真实占用记下来（meta.calib），同一组 kv / 识图 / 草稿设置下优先用它，上下文不同按 KV 斜率推。
 import { execFile } from 'node:child_process';
 import os from 'node:os';
@@ -302,10 +304,12 @@ export function estimate(model = {}, launch) {
     if (l.vision) vision = QWEN38_27B.vision;
     if (l.spec === 'mtp') spec = QWEN38_27B.mtp;
   } else {
-    // 权重按文件全算 + 固定开销（CUDA 上下文、计算缓冲的底）
-    w = Math.round(modelBytes / MiB) + 450;
+    // 权重按文件全算 + 固定开销（CUDA 上下文、计算缓冲的底）；留在内存的 n-gram 表（Qwen4）扣掉
+    const ple = meta.pleBytes > 0 ? meta.pleBytes : 0;
+    w = Math.round(Math.max(0, modelBytes - ple) / MiB) + 450;
     if (l.vision) vision = Math.round((sizes.mmproj ?? 900 * MiB) / MiB) + 250;
-    if (l.spec === 'mtp') spec = Math.round((sizes.draft ?? 1300 * MiB) / MiB) + 950;
+    // MTP 层在主文件里的：权重已经算在 w 里，只多草稿那一路的缓存与计算缓冲
+    if (l.spec === 'mtp') spec = meta.mtpBuiltin && !sizes.draft ? 600 : Math.round((sizes.draft ?? 1300 * MiB) / MiB) + 950;
     if (l.spec === 'dflash') spec = Math.round((sizes.dflash ?? 1100 * MiB) / MiB) + 500;
   }
   if (l.spec === 'dflash' && isQwen38_27b(meta)) spec = Math.round((sizes.dflash ?? 1143006816) / MiB) + 500;

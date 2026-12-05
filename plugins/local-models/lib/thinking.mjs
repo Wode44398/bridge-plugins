@@ -7,6 +7,10 @@
 //                     顶层的 enable_thinking / reasoning_effort / reasoning 删掉，百炼专属的 enable_search / search_options 删掉；
 //                     照 dimensio 的 openQwenKwargs：顶层带来的同名键挪进 chat_template_kwargs（已在里面的优先），
 //                     并补 preserve_thinking:true（开源 Qwen3.8 模板默认就是它；显式写上，别的客户端关掉也会被照顾到）。
+//   qwen4             Qwen4 系：同样只认 chat_template_kwargs，但模板只收 xhigh / high / low / off（默认 high），
+//                     别的值（包括 medium）整个请求被拒；enable_thinking:false 与非 off 的档位同时出现也会被拒。
+//                     off / none → enable_thinking:false（删 reasoning_effort）；minimal / low → 'low'；medium / high → 'high'；xhigh / max → 'xhigh'。
+//                     关思考时请求里没写的采样按官方「不思考」那组补（温度 0.7、top_p 0.8、top_k 20、min_p 0、presence_penalty 1.5）。
 //   enable_thinking   只有开关的模板：off → false，其余 true。
 //   reasoning_effort  gpt-oss 这类认顶层字段的：off / low → 'low'，medium → 'medium'，high 以上 → 'high'。
 //   none              去掉所有思考字段。
@@ -47,6 +51,16 @@ function qwenEffort(level) {
   return 'xhigh';
 }
 
+function qwen4Effort(level) {
+  if (level === 'off') return null;
+  if (level === 'low') return 'low';
+  if (level === 'xhigh' || level === 'max') return 'xhigh';
+  return 'high';
+}
+
+// Qwen4 官方给「不思考」的采样（思考时用模型登记的那组：1.0 / 0.95 / 20 / 0）
+export const QWEN4_OFF_SAMPLING = Object.freeze({ temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5 });
+
 /** 档位改写（不动采样等别的字段）。返回新对象。 */
 export function applyThinking(body, model) {
   const out = { ...body };
@@ -62,13 +76,13 @@ export function applyThinking(body, model) {
   }
   const dropTop = () => { delete out.reasoning_effort; delete out.reasoning; delete out.enable_thinking; delete out.thinking; };
 
-  if (template === 'qwen38') {
+  if (template === 'qwen38' || template === 'qwen4') {
     // openQwenKwargs：顶层的同名键挪进 kwargs（kwargs 里已有的优先；enable_thinking / reasoning_effort 已经折算进 level），
     // 百炼专属字段删掉
     if ('preserve_thinking' in body && !('preserve_thinking' in kw)) kw.preserve_thinking = body.preserve_thinking;
     delete out.enable_search; delete out.search_options; delete out.preserve_thinking;
     dropTop();
-    const eff = level ? qwenEffort(level) : null;
+    const eff = level ? (template === 'qwen4' ? qwen4Effort(level) : qwenEffort(level)) : null;
     if (level === 'off') { kw.enable_thinking = false; delete kw.reasoning_effort; }
     else if (eff) { kw.reasoning_effort = eff; if (kw.enable_thinking === false) delete kw.enable_thinking; }
     if (!('preserve_thinking' in kw)) kw.preserve_thinking = true;
@@ -109,6 +123,9 @@ export function rewriteBody(body, model) {
   let out = applyThinking(body || {}, model);
   const kind = model?.kind;
   const s = model?.sampling || {};
+  if (model?.thinking?.template === 'qwen4' && out.chat_template_kwargs?.enable_thinking === false) {
+    for (const [k, v] of Object.entries(QWEN4_OFF_SAMPLING)) if (out[k] == null) out[k] = v;
+  }
   for (const k of ['temperature', 'top_p', 'top_k', 'min_p']) {
     if (out[k] == null && s[k] != null) out[k] = s[k];
   }

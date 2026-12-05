@@ -14,6 +14,7 @@
 - **每天核对一次**：已下载模型的远端文件变了（作者重新上传）会提示；llama.cpp 出了新版会提示。
 - **Media Studio 的本机图像模型（0.2.0 起）**：Qwen Image 2.1 也归插件管，和文本模型轮流用一张显卡——Studio 要出图时按需加载，文本模型在回话就等它说完再换；图正在画时不打断，画完再换回去。Studio 以前装好的（例如 `E:\LLM\qwen-image-2.1`）第一次启用时自动登记进来；没装过的在「添加模型 › 图像模型」里一键安装（Windows），别的系统给照着做的说明。图像模型只给 Media Studio 用。
 - **已在跑的服务认得出 vLLM / SGLang**：上下文按它报的 `max_model_len`，思考写法按型号名猜（详情里可改）。
+- **Qwen4（0.2.2 起）**：认 Qwen4 的思考档位（模板只收 xhigh / high / low / off，默认 high；agent 发来 medium 按 high、max 按 xhigh，关思考时采样换成官方「不思考」那组）；MTP 层在模型文件里，不用另挂草稿；约 11.5 GB 的 n-gram 表（最后一个分片）用 `-ot per_layer_token_embd=CPU` 留在内存，显存估算与「放不放得下」都把它扣掉。要 llama.cpp b12972 以上。
 
 ## 怎么开始
 

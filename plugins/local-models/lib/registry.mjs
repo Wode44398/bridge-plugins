@@ -12,7 +12,7 @@ export const ENGINE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const KINDS = ['llamacpp', 'strata', 'external', 'command', 'image'];
 export const AGENTS = ['claude', 'dimensio', 'codex', 'agy'];   // agy = Antigravity（bridge 9.73 起能接外接模型）
 export const EFFORT_IDS = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-export const TEMPLATES = ['qwen38', 'enable_thinking', 'reasoning_effort', 'none'];
+export const TEMPLATES = ['qwen38', 'qwen4', 'enable_thinking', 'reasoning_effort', 'none'];
 export const LLAMA_KV = ['q8_0', 'q8q4', 'q4_0', 'f16'];
 export const STRATA_KV = ['int8', 'k8v4', 'q4_0'];
 export const SPEC = ['off', 'mtp', 'dflash'];
@@ -70,8 +70,9 @@ export function cleanThinking(t) {
   const template = TEMPLATES.includes(r.template) ? r.template : 'none';
   if (template === 'none') return { template, efforts: [], def: '' };
   let efforts = Array.isArray(r.efforts) ? uniq(r.efforts.filter((e) => EFFORT_IDS.includes(e))) : [];
-  if (!efforts.length) efforts = template === 'enable_thinking' ? ['off', 'medium'] : ['off', 'low', 'medium', 'xhigh'];
-  const def = efforts.includes(r.def) ? r.def : efforts.includes('medium') ? 'medium' : efforts[efforts.length - 1];
+  if (!efforts.length) efforts = template === 'enable_thinking' ? ['off', 'medium'] : template === 'qwen4' ? ['off', 'low', 'high', 'xhigh'] : ['off', 'low', 'medium', 'xhigh'];
+  const pref = template === 'qwen4' ? 'high' : 'medium';   // Qwen4 模板的默认档是 high（没有 medium）
+  const def = efforts.includes(r.def) ? r.def : efforts.includes(pref) ? pref : efforts[efforts.length - 1];
   return { template, efforts, def };
 }
 

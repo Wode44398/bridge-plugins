@@ -620,13 +620,13 @@ async function probePath(path, btn) {
   const f = r.files || {};
   // 同目录认出来的识图模块 / MTP / DFlash 草稿都挂上；参数先用插件按显卡定的（record.launch），没有才用默认
   const L = r.record?.launch || { ctx: Math.min(32768, ctxTrain), kv: 'q8_0', parallel: 1, ngl: 999, extra: '' };
-  A.conf = { info: r, path, label, id: slug(r.record?.id || label), touched: false, launch: { ...L, vision: !!f.mmproj, spec: f.draft ? 'mtp' : f.dflash ? 'dflash' : 'off' }, agents: [] };
+  A.conf = { info: r, path, label, id: slug(r.record?.id || label), touched: false, launch: { ...L, vision: !!f.mmproj, spec: f.draft || r.mtpBuiltin ? 'mtp' : f.dflash ? 'dflash' : 'off' }, agents: [] };
   A.step = 'lconf';
   render();
 }
 // 探测认出的引擎：「认出是 vLLM，上下文 32k，思考写法按 Qwen3」
 const ENG_NAME = { vllm: 'vLLM', sglang: 'SGLang', ollama: 'Ollama', lmstudio: 'LM Studio' };
-const TPL_SHORT = { qwen38: 'Qwen3.8', enable_thinking: 'Qwen3', reasoning_effort: 'gpt-oss', none: '' };
+const TPL_SHORT = { qwen38: 'Qwen3.8', qwen4: 'Qwen4',enable_thinking: 'Qwen3', reasoning_effort: 'gpt-oss', none: '' };
 function epSpec(m) {
   const bits = [];
   if (m?.contextWindow) bits.push(t('上下文 {c}', { c: ctxL(m.contextWindow) }));

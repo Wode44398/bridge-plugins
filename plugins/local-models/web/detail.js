@@ -36,9 +36,12 @@ const KV_HINT = { q8_0: '8 位缓存，精度和不量化几乎没差别。', q8
 const SKV_HINT = { int8: '8 位缓存，精度和不量化几乎没差别。', k8v4: 'K 保 8 位、V 降 4 位；这一档不支持 KV 流式，整份缓存留在显存。', q4_0: '4 位缓存，省一半；长文里的精确细节可能略差。' };
 const SPEC_HINT = {
   mtp: 'MTP 头：生成通常快 1.5–2 倍，多占一两 GB 显存。',
+  mtpBuiltin: 'MTP 层就在模型文件里：生成快约 1.3 倍，只多占几百 MB 显存。草稿数 2 最稳。',
   dflash: 'DFlash 2 草稿：写代码明显变快，中文写作可能反而变慢。',
   off: '不投机解码：省显存，生成慢一些。',
 };
+// 投机解码这一档的说明：MTP 层在主文件里（Qwen4）用另一句
+const specHint = (m, v) => t(SPEC_HINT[v === 'mtp' && m?.meta?.mtpBuiltin && !m?.files?.draft ? 'mtpBuiltin' : v] || '');
 const parHint = (L) => (Number(L.parallel) > 1 ? t('同时处理 {n} 个请求，上下文各分到 {c}。', { n: L.parallel, c: ctxL(L.ctx / L.parallel) }) : t('一次一个请求，整段上下文都给它。子 agent 并行时会排队。'));
 function ctxOpts(m, list) {
   const top = m.meta?.ctxTrain || 0;
@@ -64,7 +67,7 @@ function paramsHTML(m) {
   if (isImage(m)) return imageParamsHTML();
   if (m.kind === 'llamacpp') {
     const specs = [{ v: 'off', l: t('关') }];
-    if (m.files?.draft || L.spec === 'mtp') specs.push({ v: 'mtp', l: t('MTP 头') });
+    if (m.files?.draft || m.meta?.mtpBuiltin || L.spec === 'mtp') specs.push({ v: 'mtp', l: t('MTP 头') });
     if (m.files?.dflash || L.spec === 'dflash') specs.push({ v: 'dflash', l: 'DFlash 2' });
     const kvs = [{ v: 'q8_0', l: 'q8' }, { v: 'q8q4', l: 'K8 · V4' }, { v: 'q4_0', l: 'q4' }];
     if (L.kv === 'f16') kvs.unshift({ v: 'f16', l: 'f16' });
@@ -72,7 +75,7 @@ function paramsHTML(m) {
       <div class="field"><span class="k">${t('上下文')}</span><div class="v">${seg('ctx', ctxOpts(m, [32768, 65536, 131072, 196608, 262144]), L.ctx)}</div>${fieldHint(m.meta?.ctxTrain ? t('模型训练上限 {c}。各个 agent 那边的上下文长度跟着这里走。', { c: ctxL(m.meta.ctxTrain) }) : t('各个 agent 那边的上下文长度跟着这里走。'))}</div>
       <div class="field"><span class="k">${t('KV 缓存')}</span><div class="v">${seg('kv', kvs, L.kv)}</div>${fieldHint(t(KV_HINT[L.kv] || ''))}</div>
       <div class="field tog"><span class="k">${t('识图')}<small>${m.files?.mmproj ? t('挂识图模块 {f}；关掉后 agent 发来的图改走辅助识图', { f: esc(basename(m.files.mmproj)) }) : t('没有识图模块：这个模型看不了图')}</small></span>${sw('vision', L.vision && !!m.files?.mmproj, !m.files?.mmproj)}</div>
-      ${specs.length > 1 ? `<div class="field"><span class="k">${t('投机解码')}</span><div class="v">${seg('spec', specs, L.spec || 'off')}</div>${fieldHint(t(SPEC_HINT[L.spec || 'off']))}</div>` : ''}
+      ${specs.length > 1 ? `<div class="field"><span class="k">${t('投机解码')}</span><div class="v">${seg('spec', specs, L.spec || 'off')}</div>${fieldHint(specHint(m, L.spec || 'off'))}</div>` : ''}
       <div class="field"><span class="k">${t('并发')}</span><div class="v">${seg('parallel', [{ v: 1, l: '1' }, { v: 2, l: '2' }, { v: 4, l: '4' }], L.parallel || 1)}</div>${fieldHint(parHint(L))}</div>
       <div class="field"><span class="k">${t('GPU 层数')}</span><div class="v"><input class="inp sm" data-in="ngl" inputmode="numeric" value="${esc(L.ngl ?? 999)}" aria-label="${esc(t('GPU 层数'))}"></div>${fieldHint(t('999 = 全放显卡。显存不够时调小，剩下的层放内存跑，会慢很多。'))}</div>
       <div class="field"><span class="k">${t('额外参数')}</span><div class="v" style="flex:1"><input class="inp mono" data-in="extra" style="flex:1;width:100%" value="${esc(L.extra || '')}" spellcheck="false" aria-label="${esc(t('额外参数'))}"></div>${fieldHint(t('原样加在 llama-server 的命令行后面。'))}</div>
@@ -106,17 +109,19 @@ function thinkTable(m) {
   if (tpl === 'none') return `<div class="hint" style="grid-column:1/-1;margin:0">${t('这个模型的模板没有思考开关：路由去掉请求里所有思考字段。')}</div>`;
   const line = (v) => {
     if (tpl === 'qwen38') return v === 'off' ? ['chat_template_kwargs.', 'enable_thinking: false'] : ['chat_template_kwargs.', `reasoning_effort: "${v === 'low' || v === 'medium' ? v : 'xhigh'}"`];
+    if (tpl === 'qwen4') return v === 'off' ? ['chat_template_kwargs.', 'enable_thinking: false'] : ['chat_template_kwargs.', `reasoning_effort: "${v === 'low' || v === 'minimal' ? 'low' : v === 'xhigh' || v === 'max' ? 'xhigh' : 'high'}"`];
     if (tpl === 'enable_thinking') return ['chat_template_kwargs.', `enable_thinking: ${v === 'off' ? 'false' : 'true'}`];
     return ['', `reasoning_effort: "${v === 'off' ? 'low' : v === 'low' || v === 'medium' ? v : 'high'}"`];
   };
   const cap = tpl === 'reasoning_effort' ? t('写在请求顶层：') : t('都写在 {k} 里：', { k: '<span class="mono">chat_template_kwargs</span>' });
   const rows = efforts.map((v) => { const [kw, rest] = line(v); return `<div class="k">${esc(lab(v))}</div><div class="mono">${kw ? `<span class="kw">${kw}</span>` : ''}${esc(rest)}</div>`; }).join('');
   const hint = tpl === 'qwen38' ? t('模板只认 low / medium / xhigh：agent 发来 high、max 按 xhigh，发 none 按关——路由替所有 agent 改好，模板不会报错。')
+    : tpl === 'qwen4' ? t('模板只认 xhigh / high / low / off：agent 发来 medium 按 high、max 按 xhigh，发 none 按关——路由替所有 agent 改好，模板不会报错。关思考时采样按官方「不思考」那组。')
     : tpl === 'enable_thinking' ? t('模板只有开关：发来任何档位都按「开」，发 none / off 按关。')
       : t('这类模型认请求顶层的 reasoning_effort：xhigh、max 按 high，off 按 low。');
   return `<div class="think-cap">${cap}</div><div class="think">${rows}</div>${fieldHint(hint)}`;
 }
-const TPL_NAME = { qwen38: 'Qwen3.8 模板（chat_template_kwargs）', enable_thinking: '只有开关的模板（enable_thinking）', reasoning_effort: '顶层 reasoning_effort', none: '没有思考开关' };
+const TPL_NAME = { qwen38: 'Qwen3.8 模板（chat_template_kwargs）', qwen4: 'Qwen4 模板（chat_template_kwargs）', enable_thinking: '只有开关的模板（enable_thinking）', reasoning_effort: '顶层 reasoning_effort', none: '没有思考开关' };
 function templateRow(m) {
   const tp = m.meta?.template;
   let s, cls = '';
@@ -142,6 +147,16 @@ function fileEntries(m) {
   const out = [];
   const roles = [['model', '权重'], ['mmproj', '识图模块'], ['draft', 'MTP 头'], ['dflash', '草稿模型']];
   for (const [k, r] of roles) if (m.files?.[k]) out.push({ role: t(r), path: m.files[k], gb: k === 'model' ? sizeGB(m) : null, miss: miss(m.files[k]) });
+  // Qwen4：n-gram 表是最后一个分片、留在内存；MTP 层在权重文件里
+  const ple = m.meta?.pleBytes > 0 ? m.meta.pleBytes / 1073741824 : 0;
+  const mainRow = out.find((f) => f.path === m.files?.model);
+  if (ple && mainRow) {
+    mainRow.gb = mainRow.gb ? Math.max(0, mainRow.gb - ple) : mainRow.gb;
+    const sm = String(m.files.model).match(/^(.*)-00001-of-(\d{5})\.gguf$/i);
+    const p = sm ? `${sm[1]}-${sm[2]}-of-${sm[2]}.gguf` : m.files.model;
+    out.splice(out.indexOf(mainRow) + 1, 0, { role: t('n-gram 表'), path: p, gb: ple, miss: miss(p), note: t('放内存') });
+  }
+  if (m.meta?.mtpBuiltin && !m.files?.draft && mainRow) out.splice(out.indexOf(mainRow) + 1, 0, { role: t('MTP 头'), path: m.files.model, gb: null, miss: false, note: t('在权重文件里') });
   if (m.kind === 'strata') for (const p of m.strata?.required || []) out.push({ role: t('文件'), path: p, gb: null, miss: miss(p) });
   for (const p of m.missing || []) if (!out.some((f) => f.miss && (f.path === p || basename(f.path) === basename(p)))) out.push({ role: t('文件'), path: p, gb: null, miss: true });
   return out;
@@ -151,7 +166,8 @@ function filesHTML(m) {
   const dir = dirname(m.files?.model || fs[0]?.path || '');
   const rows = fs.map((f) => {
     const nm = dir && f.path.startsWith(dir) ? f.path.slice(dir.length) : f.path;
-    return `<div class="frow${f.miss ? ' miss' : ''}"><span class="r">${esc(f.role)}</span><span class="nm mono" title="${esc(f.path)}">${esc(nm)}</span><span class="sz">${f.miss ? t('缺') : f.gb ? (f.gb < 0.1 ? `${Math.max(1, Math.round(f.gb * 1024))} MB` : `${fmtGB(f.gb)} GB`) : ''}</span>${f.miss ? icon('warn', 'ck') : icon('okc', 'ck')}</div>`;
+    const sz = f.miss ? t('缺') : [f.note || '', f.gb ? (f.gb < 0.1 ? `${Math.max(1, Math.round(f.gb * 1024))} MB` : `${fmtGB(f.gb)} GB`) : ''].filter(Boolean).join(' · ');
+    return `<div class="frow${f.miss ? ' miss' : ''}"><span class="r">${esc(f.role)}</span><span class="nm mono" title="${esc(f.path)}">${esc(nm)}</span><span class="sz">${esc(sz)}</span>${f.miss ? icon('warn', 'ck') : icon('okc', 'ck')}</div>`;
   }).join('');
   const src = m.meta?.source;
   const notes = [];
@@ -250,7 +266,7 @@ function modelHTML(m) {
     <section class="sec"><div class="sec-h"><h2>${t('思考')}</h2><span class="aside">${esc(t(TPL_NAME[th.template] || TPL_NAME.none))}</span></div>
       <div class="card">
         <div data-v="tpl">${templateRow(m)}</div>
-        ${m.kind === 'external' ? `<div class="field"><span class="k">${t('写法')}</span><div class="v">${seg('tpl', [{ v: 'qwen38', l: 'Qwen3.8' }, { v: 'enable_thinking', l: t('只有开关') }, { v: 'reasoning_effort', l: 'reasoning_effort' }, { v: 'none', l: t('没有') }], D.tpl)}</div>${fieldHint(t('接入时按型号名猜的；猜错了在这里改。'))}</div>` : ''}
+        ${m.kind === 'external' ? `<div class="field"><span class="k">${t('写法')}</span><div class="v">${seg('tpl', [{ v: 'qwen4', l: 'Qwen4' }, { v: 'qwen38', l: 'Qwen3.8' }, { v: 'enable_thinking', l: t('只有开关') }, { v: 'reasoning_effort', l: 'reasoning_effort' }, { v: 'none', l: t('没有') }], D.tpl)}</div>${fieldHint(t('接入时按型号名猜的；猜错了在这里改。'))}</div>` : ''}
         <div class="field"><span class="k">${t('怎么写进请求')}</span><div class="v" style="display:block" data-v="thinktbl">${thinkTable(D.tpl ? { ...m, thinking: { ...(m.thinking || {}), template: D.tpl } } : m)}</div></div>
         ${th.template && th.template !== 'none' ? `<div class="field"><span class="k">${t('默认档位')}</span><div class="v">${seg('def', effs.map((v) => ({ v, l: v === 'off' ? t('关') : v })), D.def)}</div>${fieldHint(t('agent 没指定档位时用这一档。'))}</div>` : ''}
       </div>
@@ -488,7 +504,7 @@ function onParam(name, v) {
   if (h) {
     if (name === 'offload') h.textContent = t(OFFLOAD_HINT[v] || '');
     if (name === 'kv') h.textContent = t((m.kind === 'strata' ? SKV_HINT : KV_HINT)[v] || '');
-    if (name === 'spec') h.textContent = t(SPEC_HINT[v] || '');
+    if (name === 'spec') h.textContent = specHint(m, v);
     if (name === 'parallel') h.textContent = parHint(D.launch);
   }
   if (name === 'ctx') { const ph = $('[data-sg="parallel"]', pg)?.closest('.field'); if (ph) $('.hint', ph).textContent = parHint(D.launch); }

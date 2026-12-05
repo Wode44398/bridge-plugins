@@ -30,9 +30,10 @@ export function detectEngine(list, baseUrl = '') {
   return '';
 }
 
-/** 思考写法按型号名猜（详情里可改）：Qwen3.8 / 3.6 / Flash-Next → qwen38；Qwen3 / QwQ / GLM-4.5–4.9 / DeepSeek-R1 → enable_thinking；gpt-oss → reasoning_effort；其余 none。 */
+/** 思考写法按型号名猜（详情里可改）：Qwen4 → qwen4；Qwen3.8 / 3.6 / Flash-Next → qwen38；Qwen3 / QwQ / GLM-4.5–4.9 / DeepSeek-R1 → enable_thinking；gpt-oss → reasoning_effort；其余 none。 */
 export function guessTemplate(name) {
   const n = String(name || '').toLowerCase();
+  if (/qwen-?4(?![\d])/.test(n)) return 'qwen4';
   if (/qwen3\.8|qwen3\.6|flash-next/.test(n)) return 'qwen38';
   if (/qwen3|qwq|glm-4\.[5-9]|deepseek-r1/.test(n)) return 'enable_thinking';
   if (/gpt-oss/.test(n)) return 'reasoning_effort';

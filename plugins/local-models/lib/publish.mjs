@@ -15,6 +15,10 @@ export function effortValue(template, id) {
     if (off) return { chat_template_kwargs: { enable_thinking: false } };
     return { chat_template_kwargs: { reasoning_effort: id === 'low' || id === 'minimal' ? 'low' : id === 'medium' ? 'medium' : 'xhigh' } };
   }
+  if (template === 'qwen4') {   // 模板只认 xhigh / high / low / off
+    if (off) return { chat_template_kwargs: { enable_thinking: false } };
+    return { chat_template_kwargs: { reasoning_effort: id === 'low' || id === 'minimal' ? 'low' : id === 'xhigh' || id === 'max' ? 'xhigh' : 'high' } };
+  }
   if (template === 'enable_thinking') return { chat_template_kwargs: { enable_thinking: !off } };
   if (template === 'reasoning_effort') return { reasoning_effort: off || id === 'low' || id === 'minimal' ? 'low' : id === 'medium' ? 'medium' : 'high' };
   return {};
