@@ -140,8 +140,12 @@ const sizeOf = (f) => { try { return statSync(f).size; } catch { return 0; } };
 export function fileList(model, engine, { templatesDir } = {}) {
   const f = model.files || {};
   const out = [];
-  const add = (role, p) => { if (p) out.push({ role, path: p, bytes: sizeOf(p), missing: !existsSync(p) }); };
-  for (const p of shardsOf(f.model)) add('权重', p);
+  const add = (role, p, note) => { if (p) out.push({ role, path: p, bytes: sizeOf(p), missing: !existsSync(p), ...(note ? { note } : {}) }); };
+  const shards = shardsOf(f.model);
+  // Qwen4：最后一片是 n-gram 表（留在内存，不占显存）；MTP 层在第一片里
+  const ple = model.meta?.pleBytes > 0 && shards.length > 1;
+  shards.forEach((p, i) => (ple && i === shards.length - 1 ? add('n-gram 表', p, '放内存') : add('权重', p)));
+  if (builtinMtp(model)) out.push({ role: 'MTP 头', path: f.model, bytes: 0, missing: false, note: '在权重文件里' });
   add('识图模块', f.mmproj);
   add('MTP 头', f.draft);
   add('草稿模型', f.dflash);

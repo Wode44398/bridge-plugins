@@ -191,3 +191,12 @@ test('从仓库估显存：分片量化扣掉最后一片（n-gram 表）；MTP 
   assert.equal(pleOf(q, files, false), 0);
   assert.equal(pleOf({ files: ['one.gguf'] }, files, true), 0);
 });
+
+test('页面文件列表：最后一片标成「n-gram 表 · 放内存」，MTP 头标「在权重文件里」', async () => {
+  const { fileList } = await import('../lib/engines/llamacpp.mjs');
+  const l = fileList(Q4_MODEL, {});
+  assert.deepEqual(l.map((x) => [x.role, x.note || '']), [['权重', ''], ['n-gram 表', '放内存'], ['MTP 头', '在权重文件里'], ['识图模块', '']]);
+  assert.match(l[1].path, /-00002-of-00002\.gguf$/);
+  const plain = fileList({ ...Q4_MODEL, meta: {} }, {});
+  assert.deepEqual(plain.map((x) => x.role), ['权重', '权重', '识图模块']);
+});

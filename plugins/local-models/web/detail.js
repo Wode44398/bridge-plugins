@@ -142,7 +142,7 @@ function fileEntries(m) {
     const miss = (p) => (m.missing || []).some((x) => x === p || basename(x) === basename(p));
     return [{ role: t('权重'), path: h + sep + 'model', gb: sizeGB(m) || null }, { role: t('Python 环境'), path: h + sep + 'venv', gb: null }].map((f) => ({ ...f, miss: miss(f.path) }));
   }
-  if (Array.isArray(m.fileList)) return m.fileList.map((f) => ({ role: f.role, path: f.path, gb: f.bytes ? f.bytes / 1073741824 : f.gb, miss: !!f.missing }));
+  if (Array.isArray(m.fileList)) return m.fileList.map((f) => ({ role: t(f.role), path: f.path, gb: f.bytes ? f.bytes / 1073741824 : f.gb, miss: !!f.missing, ...(f.note ? { note: t(f.note) } : {}) }));
   const miss = (p) => (m.missing || []).some((x) => x === p || basename(x) === basename(p));
   const out = [];
   const roles = [['model', '权重'], ['mmproj', '识图模块'], ['draft', 'MTP 头'], ['dflash', '草稿模型']];
