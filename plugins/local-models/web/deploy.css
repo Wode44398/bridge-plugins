@@ -1,0 +1,103 @@
+/* 本机模型插件 · 部署与 Strata（0.3.0 新加的几块：部署对比、任务单、Strata 页）
+   和插件同一套「墨与象牙」：唯一强调色是墨；绿 / 琥珀 / 红只表状态；不带任何一家 agent 的品牌色。 */
+
+/* ═══ 部署：几份并排比（列 = 部署，行 = 上下文、生成……）═══ */
+.dpt-card { overflow: hidden; }
+.dpt { display: grid; grid-template-columns: minmax(76px, max-content) repeat(var(--cols), minmax(0, 1fr)); font-size: 13px; line-height: 1.4; }
+.dpt > div { min-width: 0; padding: 9px 14px; overflow-wrap: anywhere; }
+.dpt-k { color: var(--ink2); box-shadow: inset 0 1px 0 var(--line); padding-left: 18px !important; }
+.dpt-corner { box-shadow: none; }
+.dpt-h { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 15px 14px 11px !important; }
+.dpt-h b { font-size: 14px; font-weight: 650; letter-spacing: -.005em; }
+.dpt-h small { color: var(--ink2); font-size: 12px; }
+.dpt-h .badge { margin-top: 6px; }
+.dpt-h .badge + .badge { margin-top: 3px; }
+.dpt-v { box-shadow: inset 0 1px 0 var(--line); color: var(--ink2); font-variant-numeric: tabular-nums; }
+.dpt-v.best { color: var(--ink); font-weight: 650; }
+.dpt-v small { display: block; margin-top: 1px; color: var(--ink3); font-size: 11.5px; font-weight: 400; }
+/* 在用那一列：整列一层淡墨底 */
+.dpt > .on { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+/* 候选（还没试的）：虚线隔开、字更淡、值都是估计 */
+.dpt > .cand { color: var(--ink3); background-image: linear-gradient(var(--line2) 50%, transparent 50%); background-size: 1px 6px; background-repeat: repeat-y; background-position: left top; }
+.dpt-h.cand b { color: var(--ink2); }
+.dpt-a { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 11px 14px 15px !important; box-shadow: inset 0 1px 0 var(--line); }
+.dpt-using { display: inline-flex; align-items: center; gap: 7px; height: 30px; font-size: 13px; font-weight: 600; }
+.dpt-rm { font-size: 12.5px; color: var(--ink3); }
+.dpt-rm:hover { color: var(--crit); }
+.dpt.mini { font-size: 12.5px; }
+.dpt.mini > div { padding: 7px 12px; }
+.dpt.mini .dpt-h { padding: 11px 12px 8px !important; }
+.dpt.mini .dpt-h b { font-size: 13px; }
+.sec-h .dep-n { margin-left: 2px; font-size: 12.5px; color: var(--ink3); font-weight: 500; }
+.sec-foot.warn-t { color: var(--warn); }
+.lm.narrow .dpt { grid-template-columns: 62px repeat(var(--cols), minmax(0, 1fr)); font-size: 12.5px; }
+.lm.narrow .dpt > div { padding: 8px 9px; }
+.lm.narrow .dpt-k { padding-left: 13px !important; padding-right: 4px !important; white-space: nowrap; }
+.lm.narrow .dpt-h { padding: 13px 9px 9px !important; }
+.lm.narrow .dpt-h b { font-size: 13px; }
+.lm.narrow .dpt-a { padding: 10px 9px 13px !important; }
+.lm.narrow .dpt-a .btn { width: 100%; height: 34px; padding: 0 6px; white-space: normal; line-height: 1.15; }
+.lm.narrow .dpt-a .dpt-rm { width: 100%; text-align: center; padding: 2px 0; }
+
+/* 文件：Strata 清掉的准备文件 */
+.frow.gone .nm, .frow.gone .r { color: var(--ink3); }
+
+/* ═══ 任务单（试一份新部署、装 Strata、从清单装、迁旧版）═══ */
+.jfiles .jf { min-height: 54px; align-items: flex-start; }
+.jf-ic { flex: none; width: 22px; height: 22px; margin-top: 1px; display: grid; place-items: center; color: var(--ok); }
+.jf-ic svg { width: 18px; height: 18px; }
+.jf.dl .jf-ic, .jf.prep .jf-ic { color: var(--ink2); }
+.jf .res-n { white-space: normal; }
+.jf-gb { color: var(--ink2); font-weight: 500; }
+.jf .badge { flex: none; margin-top: 2px; }
+.jsheet .card.inset { margin-top: 2px; }
+.jsheet .jsteps { margin: -4px -2px 0; padding: 0; }
+.jsheet .jsteps .qs-step { padding: 9px 4px; }
+.jsheet .jsteps .qs-step + .qs-step::before { left: 14.5px; }
+.jsheet .jsteps .qs-ic { background: var(--pop, var(--card)); }
+.jsheet .dpt-card { margin-top: 4px; }
+.est .s2-ram { margin-top: 16px; }
+
+/* ═══ Strata 页 ═══ */
+.sv { position: relative; align-items: flex-start; padding-top: 12px; padding-bottom: 12px; cursor: default; }
+.sv:hover { background: none !important; }
+.sv-radio { flex: none; width: 34px; height: 34px; margin: -7px -8px 0 -8px; border-radius: 9px; display: grid; place-items: center; }
+.sv-radio:hover { background: var(--hover); }
+.sv.on .radio { background: var(--accent); box-shadow: none; }
+.sv.on .radio::after { transform: scale(1); }
+.sv .q small { margin-top: 2px; overflow-wrap: anywhere; }
+.sv .vrow-t { font-weight: 600; }
+.sv-use { color: var(--ink) !important; }
+.sv-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; }
+.sv-n { color: var(--ink3); font-size: 12px; }
+.row-gb { margin-left: 8px; color: var(--ink2); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* 清单：每个模型一行，点开列出能装的文件 */
+.cats { overflow: hidden; }
+.cat + .cat { box-shadow: inset 0 1px 0 var(--line); }
+.cat-h { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 16px 13px 18px; text-align: left; }
+.cat-h:hover { background: var(--hover); }
+.cat-h > svg { width: 16px; height: 16px; color: var(--ink3); transition: transform calc(.22s * var(--slow)) var(--ease-std); }
+.cat.open .cat-h > svg { transform: rotate(90deg); }
+.cat-tx { flex: 1; min-width: 0; }
+.cat-t { display: block; font-size: 14px; font-weight: 600; }
+.cat-s { display: block; margin-top: 1px; color: var(--ink2); font-size: 12.5px; }
+.cat-m { display: block; margin-top: 3px; color: var(--ink); font-size: 12.5px; }
+.cat-n { flex: none; color: var(--ink3); font-size: 12px; }
+.cat-bs { display: grid; grid-template-rows: 0fr; transition: grid-template-rows calc(.3s * var(--slow)) var(--ease-std); }
+.cat.open .cat-bs { grid-template-rows: 1fr; }
+.cat-bs > div { overflow: hidden; }
+.cat-b { display: flex; align-items: center; gap: 12px; margin: 0 16px 0 18px; padding: 9px 0; box-shadow: inset 0 1px 0 var(--line); }
+.cat-b:last-of-type { margin-bottom: 8px; }
+.cat-bt { flex: 1; min-width: 0; }
+.cat-bt b { display: block; font-size: 13.5px; font-weight: 600; }
+.cat-bt small { display: block; margin-top: 1px; color: var(--ink2); font-size: 12px; line-height: 1.5; }
+.cat-b.warn .cat-bt small { color: var(--warn); }
+.cat-no { flex: none; color: var(--ink3); font-size: 12px; }
+.cat-need { margin: 2px 18px 12px; color: var(--ink3); font-size: 12.5px; }
+.cat-foot { margin: 0; padding: 12px 18px 14px; box-shadow: inset 0 1px 0 var(--line); color: var(--ink3); font-size: 12.5px; }
+.res.cats .cat-h { padding-left: 14px; }
+.res.cats .cat-b { margin-left: 14px; }
+.lm.narrow .cat-n { display: none; }
+.lm.narrow .cat-h { padding: 13px 14px; }
+.lm.narrow .cat-b { margin: 0 14px; }

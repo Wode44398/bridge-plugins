@@ -122,7 +122,7 @@ export async function running(models = []) {
     const modelFile = file ? (file[2] || file[3]) : '';
     const port = Number(/--port\s+"?(\d+)/.exec(cl)?.[1]) || 8080;
     const m = models.find((x) => x.kind === 'llamacpp' && x.files?.model && norm(x.files.model) === norm(modelFile));
-    return { pid: p.pid, created: p.created, port, modelFile, ...(m ? { modelId: m.id } : {}) };
+    return { pid: p.pid, created: p.created, port, modelFile, ...(m ? { modelId: m.id, ...(m.dep ? { dep: m.dep } : {}) } : {}) };
   });
 }
 

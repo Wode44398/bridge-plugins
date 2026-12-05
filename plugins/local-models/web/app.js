@@ -4,12 +4,14 @@ import { t, setLang, lang } from './i18n.js';
 import { $, $$, esc, I, chev, gb, sum, ctxL, kfmt, wan, hm, ago, secs, dur, idleL, loadText, icon, toDate } from './util.js';
 import {
   S, H, api, setApi, adaptApi, root, model, llamas, curLlama, call, AG, agName, agList, agImg, rethemeMarks,
-  logoOf, logoCls, metaOf, stateOf, loadSecOf, sizeGB, isImage, genText, seg, placeThumbs, setSeg, sw, setStack, toast, confirmBox, openMenu, closeMenu,
+  logoOf, logoCls, metaOf, stateOf, runName, loadSecOf, sizeGB, isImage, genText, seg, placeThumbs, setSeg, sw, setStack, toast, confirmBox, openMenu, closeMenu,
   buildRoot, topPage, depth, newPage, pop, navSync, pagesEl,
 } from './core.js';
 import * as Detail from './detail.js';
 import * as Add from './add.js';
 import * as Pages from './pages.js';
+import * as Deploy from './deploy.js';
+import * as Strata from './strata.js';
 
 const MOCK = location.protocol === 'file:' || new URLSearchParams(location.search).has('mock');
 
@@ -49,6 +51,7 @@ async function boot() {
   api.on('install-image', (p) => { S.imgInstall = p; renderEngines(); Add.onImageInstall(p); });
   api.on('quickstart', (q) => { if (S.st) { S.st.quickstart = q; if (q && Pages.qsState(q) !== 'done') S.qsHidden = false; renderModels(); } });
   api.on('accept', (p) => Detail.onAccept(p));
+  api.on('job', (j) => Deploy.onJob(j));
 
   const [st, rq] = await Promise.all([call('state'), call('requests?limit=50')]);
   S.st = st || emptyState();
@@ -58,6 +61,8 @@ async function boot() {
   // 慢的几样后到：体检（快查）、引擎版本、推荐
   call('doctor?quick=1').then((d) => { if (d) { S.doctor = d; renderPc(); } });
   call('engines').then((e) => { if (e) { S.engInfo = e; renderEngines(); } });
+  // 页面关掉期间在跑的任务（试部署、装 Strata……）：接上进度
+  call('jobs').then((r) => { for (const j of r?.items || []) Deploy.onJob(j); });
   if (!S.st.models?.length) call('recommend').then((r) => { if (r) { S.rec = r; renderModels(); } });
   setInterval(tick, 1000);
 }
@@ -110,6 +115,8 @@ export function refresh() {
   Detail.refresh();
   Add.refresh();
   Pages.refresh();
+  Strata.refresh();
+  Deploy.refreshSheet();
   renderBar();
 }
 H.refresh = refresh;
@@ -210,8 +217,8 @@ function renderGpu() {
     $('[data-s="spill"]', vb).style.width = spill ? `${Math.min(40, (spill / total) * 100)}%` : '0px';
     $('[data-v="vram"]', vb).textContent = `${gb(shownCur + shownLoad + other)} / ${gb(total)} GB`;
     const leg = [];
-    if (curOn) leg.push(`<span><i class="model"></i><em>${esc(cm.label)}</em> <b>${gb(curMiB)} GB</b></span>`);
-    if (loading) leg.push(`<span><i class="model" style="opacity:.55"></i><em>${esc(cm.label)}${t('（加载中）')}</em> <b>${gb(loadMiB)} GB</b></span>`);
+    if (curOn) leg.push(`<span><i class="model"></i><em>${esc(runName(cm, cur))}</em> <b>${gb(curMiB)} GB</b></span>`);
+    if (loading) leg.push(`<span><i class="model" style="opacity:.55"></i><em>${esc(runName(cm, cur))}${t('（加载中）')}</em> <b>${gb(loadMiB)} GB</b></span>`);
     const others = otherList(other);
     leg.push(`<span class="tip" tabindex="0"><i class="other"></i>${t('别的程序')} <b>${gb(other)} GB</b>${others.length ? `<span class="tipbox">${others.map((o) => `<div><span>${esc(o.name)}</span><b>${gb(o.mib)} GB</b></div>`).join('')}</span>` : ''}</span>`);
     leg.push(`<span><i class="free"></i>${t('空闲')} <b>${gb(Math.max(0, fit - shownCur - shownLoad))} GB</b></span>`);
@@ -226,11 +233,11 @@ function renderGpu() {
   $('[data-s="cur"]', rb).style.width = rp(ramCur);
   $('[data-s="load"]', rb).style.width = rp(ramLoad);
   $('[data-s="other"]', rb).style.width = rp((ram.usedGB || 0) - ramCur - ramLoad);
-  $('[data-v="ram"]', rb).textContent = `${(ram.usedGB || 0).toFixed(1)} / ${Math.round(rt * 10) / 10} GB${ramCur && cm?.kind === 'strata' ? t(' · 其中 Strata {n} GB', { n: ramCur.toFixed(1) }) : ''}`;
+  $('[data-v="ram"]', rb).textContent = `${(ram.usedGB || 0).toFixed(1)} / ${Math.round(rt * 10) / 10} GB${ramCur && (cm?.kind === 'strata' || /Strata/.test(cur?.depLabel || '')) ? t(' · 其中 Strata {n} GB', { n: ramCur.toFixed(1) }) : ''}`;
   renderRun();
 }
 
-const REASON = { manual: '手动加载', switch: '手动切换', bench: '测速', reload: '按新参数重新加载', quickstart: '帮我装好', accept: '验收', autotune: '按实测显存调参数', test: '试加载', claim: '接着管 bridge 重启前就在跑的', request: '有请求要用' };
+const REASON = { 'switch-dep': '换了部署，重新加载', manual: '手动加载', switch: '手动切换', bench: '测速', reload: '按新参数重新加载', quickstart: '帮我装好', accept: '验收', autotune: '按实测显存调参数', test: '试一份新部署', claim: '接着管 bridge 重启前就在跑的', request: '有请求要用' };
 function reasonText(cur) {
   if (cur.by && AG.includes(cur.by) || cur.by === 'api') return t('{who} 要用', { who: agName(cur.by) });
   return REASON[cur.reason] ? t(REASON[cur.reason]) : cur.reason || t('手动加载');
@@ -248,8 +255,8 @@ function renderRun() {
   if (cur?.phase === 'loading' && cm) {
     k = 'load';
     const left = Math.max(1, Math.round((1 - (cur.pct || 0)) * loadSecOf(cm)));
-    tt = `<span class="dot load"></span><span class="gpu-run-n">${t('正在加载 {name}', { name: esc(cm.label) })}</span><span class="num gpu-run-p"> · ${Math.round((cur.pct || 0) * 100)}%</span>`;
-    s = `${esc(reasonText(cur))} · ${t('还要约 {n} 秒', { n: left })}${cm.kind === 'strata' ? t(' · 专家正在装进内存') : ''}`;
+    tt = `<span class="dot load"></span><span class="gpu-run-n">${t('正在加载 {name}', { name: esc(runName(cm, cur)) })}</span><span class="num gpu-run-p"> · ${Math.round((cur.pct || 0) * 100)}%</span>`;
+    s = `${esc(reasonText(cur))} · ${t('还要约 {n} 秒', { n: left })}${cm.kind === 'strata' || /Strata/.test(cur.depLabel || '') ? t(' · 专家正在装进内存') : ''}`;
     prog = `<div class="prog"><i style="width:${(cur.pct || 0) * 100}%"></i></div>`;
     acts = `<button type="button" class="btn sm" data-act="cancelload">${t('取消')}</button>`;
   } else if (q && model(q.to)) {
@@ -273,7 +280,7 @@ function renderRun() {
   } else if (cur?.phase === 'on' && cm) {
     const spill = cur.spillMiB || 0;
     k = spill ? 'spill' : 'on';
-    tt = `<span class="dot ${spill ? 'crit' : 'on'}" data-dot></span><span class="gpu-run-n">${t('{name} 在跑', { name: esc(cm.label) })}</span>`;
+    tt = `<span class="dot ${spill ? 'crit' : 'on'}" data-dot></span><span class="gpu-run-n">${t('{name} 在跑', { name: esc(runName(cm, cur)) })}</span>`;
     if (spill) {
       s = t('显存不够，借了 {n} GB 系统内存，生成速度大约减半。调小上下文或换 q4 缓存。', { n: gb(spill) });
       sc = 'crit';
@@ -282,7 +289,8 @@ function renderRun() {
       const bits = [];
       const d = decodeOf(cm);
       if (d) bits.push(`${d} tok/s`);
-      bits.push(st.lastUse ? t('{ago} {who} 用过', { ago: ago(st.lastUse.at), who: agName(st.lastUse.who) }) : t('还没人用过'));
+      if (cur.reason === 'test') bits.push(t('试一份新部署：测完就卸载'));
+      else bits.push(st.lastUse ? t('{ago} {who} 用过', { ago: ago(st.lastUse.at), who: agName(st.lastUse.who) }) : t('还没人用过'));
       bits.push(p.idleMinutes ? t('闲置 {t}后自动卸载', { t: idleL(p.idleMinutes) }) : t('不自动卸载'));
       s = bits.join(' · ');
       acts = `<button type="button" class="btn sm" data-act="switchmenu">${I.swap}${t('换一个')}</button><button type="button" class="btn sm" data-act="unload">${t('卸载')}</button>`;
@@ -519,14 +527,19 @@ function renderEngines() {
       ${ins ? '' : `<button type="button" class="btn sm" data-act="installllama">${t('装 llama.cpp')}</button>`}</div>`);
   } else {
     const cur = curLlama();
-    const used = (S.st.models || []).filter((m) => m.kind === 'llamacpp').length;
+    const used = (S.st.models || []).flatMap((m) => m.deploys || [m]).filter((d) => d.kind === 'llamacpp').length;
     const newer = S.engInfo?.latest?.newer;
-    rows.push(`<div class="row click" data-act="openengine" data-id="llamacpp" tabindex="0" role="button"><span class="row-ic">${I.cube}</span><div class="row-tx"><div class="row-t">llama.cpp ${esc(cur?.version || '')}</div><div class="row-s">${t('{a} 个版本 · {b} 个模型在用', { a: ls.length, b: used })} · <span class="mono">${esc(cur?.dir || '')}</span></div></div>${ins ? `<span class="badge">${t('正在装 {n}%', { n: Math.round((ins.pct || 0) * 100) })}</span>` : newer ? `<span class="badge">${t('有新版本')}</span>` : ''}${chev}</div>`);
+    rows.push(`<div class="row click" data-act="openengine" data-id="llamacpp" tabindex="0" role="button"><span class="row-ic">${I.cube}</span><div class="row-tx"><div class="row-t">llama.cpp ${esc(cur?.version || '')}</div><div class="row-s">${t('{a} 个版本 · {b} 份部署在用', { a: ls.length, b: used })} · <span class="mono">${esc(cur?.dir || '')}</span></div></div>${ins ? `<span class="badge">${t('正在装 {n}%', { n: Math.round((ins.pct || 0) * 100) })}</span>` : newer ? `<span class="badge">${t('有新版本')}</span>` : ''}${chev}</div>`);
   }
-  const strata = es.find((e) => e.kind === 'strata');
-  if (strata) {
-    const n = (S.st.models || []).filter((m) => m.kind === 'strata').length;
-    rows.push(`<div class="row click" data-act="openengine" data-id="strata" tabindex="0" role="button"><span class="row-ic">${I.cube}</span><div class="row-tx"><div class="row-t">Strata</div><div class="row-s">${t('{n} 个打包 · 端口 {p}', { n, p: strata.port || 8081 })} · <span class="mono">${esc(strata.dir || '')}</span></div></div>${chev}</div>`);
+  // Strata：几个版本、几份部署跑在它上面（旧版上还剩几份）
+  const strs = es.filter((e) => e.kind === 'strata');
+  if (strs.length) {
+    const def = strs.find((e) => e.id === S.st.strataDefault) || strs[0];
+    const deps = (S.st.models || []).flatMap((m) => (m.deploys || []).filter((d) => d.kind === 'strata'));
+    const old = deps.filter((d) => d.engine === 'strata').length;
+    const hasNew = strs.some((e) => e.channel === 'release');
+    const run = Deploy.runningJob('strata-install');
+    rows.push(`<div class="row click" data-act="openengine" data-id="strata" tabindex="0" role="button"><span class="row-ic">${I.cube}</span><div class="row-tx"><div class="row-t">Strata ${esc(def.version || '')}</div><div class="row-s">${t('{a} 个版本 · {b} 份部署', { a: strs.length, b: deps.length })}${old && hasNew ? t('（{n} 份还在旧版上）', { n: old }) : ''} · <span class="mono">${esc(def.dir || '')}</span></div></div>${run ? `<span class="badge">${t('正在装')}</span>` : !hasNew ? `<span class="badge">${t('有新版本')}</span>` : ''}${chev}</div>`);
   }
   // 图像引擎（Qwen Image）：只列出来、不点开；正在装时带进度
   const imgEng = es.find((e) => e.kind === 'qwen-image');
@@ -552,11 +565,13 @@ function reqTime(v) {
   return d < 20 * 3600e3 ? s.slice(-5) : s.slice(0, 5);
 }
 function reqRow(r, isNew) {
-  const m = model(r.model);
+  // 0.3.0 并过模型的（老版 Strata 的几条）：老记录里的 id 按别名找回现在的模型
+  const m = model(r.model) || (S.st.models || []).find((x) => (x.aliases || []).includes(r.model));
   const name = m ? m.label : r.model;
   const notes = [];
   // 出图的请求没有 token：「输入 → 输出」那格写张数和尺寸，步数记在模型名下面
   const img = r.kind === 'image' || isImage(m);
+  if (r.dep) notes.push(esc(r.dep));
   if (img && r.steps) notes.push(t('{n} 步', { n: r.steps }));
   if (r.queueMs > 500) notes.push(t('排队 {n} 秒', { n: secs(r.queueMs) }));
   if (r.loadMs > 500) notes.push(t('加载 {n} 秒', { n: secs(r.loadMs) }));
@@ -632,13 +647,16 @@ export async function loadModel(id) {
   await call('load', { id });
 }
 H.loadModel = loadModel;
+H.goModel = (id) => H.openModel(id);
+H.openEngine = (k) => Pages.openEngine(k);
+H.onJob = () => { renderEngines(); Strata.refresh(); };
 H.confirmUnload = confirmUnload;
 H.navSync = () => navSync();
 
 // ═══ 事件 ═══
 async function onClick(e) {
   const tg = e.target;
-  for (const h of [Detail.onClick, Add.onClick, Pages.onClick]) if (await h(e)) return;
+  for (const h of [Deploy.onClick, Strata.onClick, Detail.onClick, Add.onClick, Pages.onClick]) if (await h(e)) return;
   const sgBtn = tg.closest('.sg button');
   if (sgBtn && !sgBtn.disabled && sgBtn.closest('#secPolicy')) {
     const sg = sgBtn.closest('.sg');
@@ -696,7 +714,7 @@ async function onClick(e) {
         const on = cur?.id === m.id;
         return {
           id: m.id, label: m.label, logo: logoOf(m), logoCls: logoCls(m), disabled: !!miss || on,
-          sub: miss ? t('缺文件') : on ? t('在跑') : `${loadText(loadSecOf(m))}${m.kind === 'strata' && m.meta?.ramGB ? t(' · 专家常驻内存 {n} GB', { n: m.meta.ramGB }) : m.est?.total ? t(' · 显存约 {n} GB', { n: gb(m.est.total) }) : ''}`,
+          sub: miss ? t('缺文件') : on ? t('在跑') : `${m.engineLabel ? `${m.engineLabel} · ` : ''}${loadText(loadSecOf(m))}${m.kind === 'strata' && m.meta?.ramGB ? t(' · 专家常驻内存 {n} GB', { n: m.meta.ramGB }) : m.est?.total ? t(' · 显存约 {n} GB', { n: gb(m.est.total) }) : ''}`,
         };
       });
       const id = await openMenu(act, items);
@@ -766,7 +784,7 @@ function onKey(e) {
   }
   const r = e.target.closest?.('.row.click');
   if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); r.click(); }
-  if (e.key === 'Escape') { if ($('.menu', root)) closeMenu(); else if (Add.isOpen()) Add.closeAdd(); else if (depth() > 1 && !$('.dlg', root)) pop(); }
+  if (e.key === 'Escape') { if ($('.menu', root)) closeMenu(); else if (Deploy.isOpen()) Deploy.close(); else if (Add.isOpen()) Add.closeAdd(); else if (depth() > 1 && !$('.dlg', root)) pop(); }
   if (e.key === 'Enter' && e.target.dataset?.in === 'moddir') $('[data-act="savedir"]', root)?.click();
   Add.onKey(e);
 }

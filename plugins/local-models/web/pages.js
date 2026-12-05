@@ -2,6 +2,7 @@
 import { t, joinList } from './i18n.js';
 import { $, $$, esc, I, chev, gb, hm, fmtGB, sizeL, icon } from './util.js';
 import { S, H, root, model, engine, llamas, curLlama, call, agList, toast, push, topPage, placeThumbs } from './core.js';
+import { openStrata } from './strata.js';
 
 // ═══ 帮我装好 ═══
 const QS_STEPS = [
@@ -186,9 +187,9 @@ export function openEngine(kind) {
     const pg = push('engine:llamacpp', llamaHTML());
     pg.dataset.title = 'llama.cpp';
   } else {
-    const pg = push('engine:strata', strataHTML());
-    pg.dataset.title = 'Strata';
-    call('strata/packs').then((r) => { S.packs = r?.items || []; const p = $('.pg[data-key="engine:strata"]', root); if (p) $('.pg-in', p).innerHTML = strataHTML(); });
+    // Strata 页（strata.js）：版本、更新、它能跑的模型、占的硬盘
+    openStrata();
+    return;
   }
   H.navSync?.();
 }

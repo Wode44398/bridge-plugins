@@ -16,7 +16,8 @@
 //   none              去掉所有思考字段。
 // 采样：请求里没有的按模型登记的补；Strata 一定补温度（不带就是贪心解码，Qwen 会逐字循环）。
 // 并行工具调用：llama.cpp 带工具且没写时补 true（llama-server 默认 false，一轮只出一个调用）；Strata 一律删掉。
-// model：Strata 换成变体的服务名（strata.names[0]）；已在跑的服务换成对方的型号名；其余原样。
+// model：老版 Strata 换成变体的服务名（strata.names[0]；新版不管名字，什么名字都照样答）；已在跑的服务换成对方的型号名；其余原样。
+// 新版 Strata 另把档位写到顶层 reasoning_effort（它两处都认），流式补 stream_options.include_usage。
 
 const OFFS = new Set(['off', 'none', 'disabled', 'false']);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -132,8 +133,17 @@ export function rewriteBody(body, model) {
   if (kind === 'strata') {
     if (out.temperature == null) out.temperature = 1.0;
     delete out.parallel_tool_calls;
-    const name = model.strata?.names?.[0];
-    if (name) out.model = name;
+    if (model.strata?.family || model.strata?.model) {
+      // 新版（发行版）：顶层的 reasoning_effort 它认（none / low / medium / high / xhigh），kwargs 里的照留；
+      // 流式要它在最后一块带 usage（不然请求记录里没有 token 数和速度）
+      const kw = out.chat_template_kwargs || {};
+      if (kw.enable_thinking === false) out.reasoning_effort = 'none';
+      else if (kw.reasoning_effort) out.reasoning_effort = kw.reasoning_effort;
+      if (out.stream === true && !(out.stream_options && typeof out.stream_options === 'object')) out.stream_options = { include_usage: true };
+    } else {
+      const name = model.strata?.names?.[0];
+      if (name) out.model = name;
+    }
   } else if (kind === 'llamacpp') {
     if (Array.isArray(out.tools) && out.tools.length && out.parallel_tool_calls === undefined) out.parallel_tool_calls = true;
   } else if (kind === 'external') {

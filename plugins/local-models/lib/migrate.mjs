@@ -320,6 +320,67 @@ export async function migrate({ registry, previousVersion, modelsFileExists, env
   return { done: true, note, models: d.models.length, engines: d.engines.length };
 }
 
+// ── 第三步（0.3.0）：一个模型多份部署 ──
+// 老记录读进来时 registry 已经把每条升级成「一份部署」了；这一步只做一次（migrations 记 'deploys-v2'）：
+//   ① 老版 Strata 的三条按权重并回模型：Flash-Next 的 IQ3_S 与 NVFP4 是同一份权重的两种量化 → 一个模型「Qwen3.8 Flash-Next 125B」的两份部署；
+//      Orca 改过权重（无审查）→ 单独一个模型「Qwen3.8 Flash-Next 125B Orca 无审查」。旧 id 都留作别名（老会话照旧找得到），去向取并集。
+//   ② 名字里不再带引擎（菜单里会自动加「· llama.cpp / · Strata」）：老名字里的「 · 」换掉。
+export const MERGE_PLAN = [
+  { id: 'qwen3.8-flash-next', label: 'Qwen3.8 Flash-Next 125B', from: [{ id: 'strata-flash-iq3s', dep: 'iq3s', build: 'GSQ-RCO IQ3_S' }, { id: 'strata-flash-nvfp4', dep: 'nvfp4', build: 'NVFP4（QAD）' }] },
+  { id: 'qwen3.8-flash-next-orca', label: 'Qwen3.8 Flash-Next 125B Orca 无审查', from: [{ id: 'strata-orca-iq3xxs', dep: 'iq3xxs', build: 'IQ3_XXS' }] },
+];
+export function migrateDeploys({ registry, log } = {}) {
+  if (registry.migrations().includes('deploys-v2')) return { done: false };
+  const notes = [];
+  const recs = registry.records();
+  for (const plan of MERGE_PLAN) {
+    const parts = plan.from.map((f) => ({ f, r: recs.find((x) => x.id === f.id) })).filter((x) => x.r && Array.isArray(x.r.deploys));
+    if (!parts.length || registry.model(plan.id)) continue;
+    const first = parts[0].r;
+    const deploys = parts.map(({ f, r }) => {
+      const d = r.deploys.find((x) => x.id === r.active) || r.deploys[0];
+      return { ...structuredClone(d), id: f.dep, build: f.build, meta: { ...(d.meta || {}), quant: d.meta?.quant || f.build } };
+    });
+    const agents = [...new Set(parts.flatMap(({ r }) => r.agents || []))];
+    const aliases = [...new Set(parts.flatMap(({ r }) => [r.id, ...(r.aliases || [])]))].slice(0, 8);
+    for (const { r } of parts) registry.removeModel(r.id);
+    registry.upsertModel({
+      id: plan.id, label: plan.label, agents, aliases, sampling: first.sampling, thinking: first.thinking, maxOut: first.maxOut,
+      meta: first.meta || {}, deploys, active: deploys[0].id, addedAt: first.addedAt,
+    });
+    notes.push(`${parts.map(({ r }) => r.id).join('、')} → ${plan.id}（${deploys.length} 份部署）`);
+  }
+  for (const m of registry.models()) {
+    if (/\s·\s/.test(m.label)) { const label = m.label.replace(/\s·\s/g, ' '); registry.patchModel(m.id, { label }); notes.push(`「${m.label}」改名「${label}」`); }
+  }
+  registry.addMigration('deploys-v2');
+  const note = notes.length ? `一个模型多份部署：${notes.join('；')}` : '';
+  if (note) log?.(note);
+  return { done: true, note };
+}
+
+// ── 新版 Strata（官方发行版）：在不在、什么版本 ──
+// 装在 %LOCALAPPDATA%\Strata（终端 + 引擎组件）；引擎记录 id 固定 'strata-release'（升级不换 id，部署照旧指着它），version 每次启用时现读。
+// 以前从源码装的那份（E:\Strata）记成 channel:'source'、版本读它 git 的标签（读不到就空着）。
+export const RELEASE_ENGINE_ID = 'strata-release';
+export async function detectStrata({ registry, cli, run, managed } = {}) {
+  const home = cli.releaseHome();
+  const have = registry.engine(RELEASE_ENGINE_ID);
+  if (cli.installed(home)) {
+    const st = cli.strataSettings();
+    const rec = { id: RELEASE_ENGINE_ID, kind: 'strata', channel: 'release', version: cli.productVersion(home) || have?.version || 'unknown', dir: home, dataDir: st.dataDir || have?.dataDir || '', port: have?.port || 8082, managed: managed ?? have?.managed ?? false, parts: { control: cli.controlVersion(home), engines: cli.componentParts(home) }, ...(have?.note ? { note: have.note } : {}) };
+    const changed = !have || have.version !== rec.version || have.dir !== rec.dir || have.dataDir !== rec.dataDir || have.managed !== rec.managed || JSON.stringify(have.parts || null) !== JSON.stringify(rec.parts);
+    if (changed) registry.upsertEngine(rec);
+  }
+  // 老版：补上版本号（git describe 一次，记下就不再读）
+  for (const e of registry.engines().filter((x) => x.kind === 'strata' && x.channel !== 'release' && !x.version)) {
+    let v = '';
+    try { const r = await run('git', ['-C', e.dir, 'describe', '--tags', '--abbrev=0'], { timeout: 10_000 }); v = /v?(\d+\.\d+\.\d+)/.exec(r.stdout || '')?.[1] || ''; } catch {}
+    registry.upsertEngine({ ...e, version: v || '0.2.1', note: e.note || '以前从源码装的' });
+  }
+  return registry.engine(RELEASE_ENGINE_ID);
+}
+
 // ── 第二步：Media Studio 的本机图像模型（第二轮契约 3.6）──
 // 已经迁移过文本模型的正式服也要跑：models.json 的 migrations 里没有 'local-image' 时，经 ctx.ops.call('studio.local_image') 问 Studio
 // 它的图像模型装在哪（home / port / settings / installed）。装好了 → 登记一条图像模型（启动参数读 home/settings.json）。

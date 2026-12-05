@@ -13,6 +13,8 @@
 // 图像在生成（路由上有在途的 /generate，持着 lease）时不打断，等它做完。手动「现在就换」会中止转发，但 Python 那边生成照完，
 // 卸载时 /shutdown 回 409 就只能等（engines/qwen-image.mjs 的 stop），等的时候挂一条提示。
 // 生成进度（第几步）由路由在转发期间每 2 秒问一次 server.py 的 /health，经 setActivity 记在 current.gen 上给页面看。
+// 第三轮（0.3.0）：一个模型可以有几份部署（registry.mjs）。槽认的是「模型 + 部署」：agent 的请求要的是在用的那份（active），
+// 试一份新部署时页面点名那一份（`<id>@<部署>`，或 load(id, { dep })）。换了在用的那份、模型正加载着旧的那份 → reload() 按新的那份重起。
 
 import path from 'node:path';
 import { statSync } from 'node:fs';
@@ -69,8 +71,8 @@ export function createSupervisor(deps) {
   const maxLoadMs = deps.maxLoadMs ?? 20 * 60_000;
   const llamaPortBase = deps.llamaPortBase ?? 8080;
 
-  let cur = null;          // { id, kind, phase, handle, port, since, by, reason, loadStart, expectMs, inflight:Set, stale, cancel, selfMiB?, sharedMiB? }
-  let queue = [];          // 等着的：{ id, who, sub, since, resolve, reject, timer, loadAt, manual }
+  let cur = null;          // { id, dep, kind, phase, handle, port, since, by, reason, loadStart, expectMs, inflight:Set, stale, cancel, selfMiB?, sharedMiB? }
+  let queue = [];          // 等着的：{ id, dep, who, sub, since, resolve, reject, timer, loadAt, manual }
   let busy = false;        // 正在卸载 / 加载（异步操作进行中）
   let lastUse = null;
   let idleTimer = null;
@@ -79,6 +81,9 @@ export function createSupervisor(deps) {
   let lastError = null;    // 最近一次加载失败 { id, message, at }
   const extOk = new Map(); // external 模型 id → { ok, at }
   const tunedOnce = new Map();   // 模型 id → 这次运行里自动调参重起过几次
+  const depOf = (rec) => rec?.dep || '';
+  const isCur = (id, dep) => !!cur && cur.id === id && cur.dep === (dep || '');
+  const loadKey = (id, dep) => (dep ? `${id}@${dep}` : id);
   let emitTimer = null;
 
   const emit = () => { try { deps.onChange?.(); } catch {} };
@@ -113,7 +118,8 @@ export function createSupervisor(deps) {
   }
 
   function expectMsOf(rec) {
-    const known = state.get().loadMs?.[rec.id];
+    const lm = state.get().loadMs || {};
+    const known = lm[loadKey(rec.id, depOf(rec))] ?? lm[rec.id] ?? rec.meta?.calib?.loadMs;
     if (Number.isFinite(known) && known > 0) return known;
     if (rec.kind === 'strata') return 120_000;
     if (rec.kind === 'image') return 90_000;   // Qwen Image 2.1：起 Python、读 31 GB 权重进内存，按模型卸载约一分半
@@ -140,7 +146,7 @@ export function createSupervisor(deps) {
       target: targetOf(rec),
       release: () => release(lease),
     };
-    if (rec.kind !== 'external' && cur && cur.id === rec.id) {
+    if (rec.kind !== 'external' && isCur(rec.id, depOf(rec))) {
       cur.inflight.add(lease);
       clearIdle();
     }
@@ -160,7 +166,7 @@ export function createSupervisor(deps) {
 
   function targetOf(rec) {
     if (rec.kind === 'external') return { baseUrl: rec.external.baseUrl, apiKey: rec.external.apiKey || '' };
-    const port = cur && cur.id === rec.id ? cur.port : 0;
+    const port = isCur(rec.id, depOf(rec)) ? cur.port : 0;
     // 图像引擎：server.py 的根地址（/health、/generate）+ 它的 runtime.key
     if (engines[rec.kind]?.target) return engines[rec.kind].target(rec, port);
     return { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: '' };
@@ -190,10 +196,10 @@ export function createSupervisor(deps) {
 
   function enqueue(rec, { who, sub, signal, manual }) {
     return new Promise((resolve, reject) => {
-      const w = { id: rec.id, who, sub, since: Date.now(), resolve, reject, timer: null, loadAt: 0, manual: !!manual };
+      const w = { id: rec.id, dep: depOf(rec), who, sub, since: Date.now(), resolve, reject, timer: null, loadAt: 0, manual: !!manual };
       const qMax = (Number(policy().queueMaxMinutes) > 0 ? Number(policy().queueMaxMinutes) : 10) * 60_000;
       // 要的正是在加载的那个：不算排队（加载另有上限）
-      if (cur && cur.id === rec.id && cur.phase === 'loading' && !cur.stale) w.loadAt = Date.now();
+      if (isCur(rec.id, w.dep) && cur.phase === 'loading' && !cur.stale) w.loadAt = Date.now();
       else if (!manual) {
         w.timer = setTimeout(() => {
           removeWaiter(w);
@@ -225,11 +231,13 @@ export function createSupervisor(deps) {
     while (queue.length) {
       const head = queue[0];
       const T = head.id;
-      if (cur && cur.id === T && cur.phase === 'on' && !cur.stale) {
-        // 队里所有要它的一并放行
-        const rec = registry.model(T);
-        if (!rec) { for (const w of queue.filter((x) => x.id === T)) { removeWaiter(w); w.reject(new LmError('model_not_found', `没有这个模型：${T}`)); } continue; }
-        for (const w of queue.filter((x) => x.id === T)) { removeWaiter(w); w.resolve(acquire(rec, w)); }
+      const D = head.dep || '';
+      const same = (x) => x.id === T && (x.dep || '') === D;
+      if (isCur(T, D) && cur.phase === 'on' && !cur.stale) {
+        // 队里所有要它（同一份部署）的一并放行
+        const rec = registry.modelAt(T, D);
+        if (!rec) { for (const w of queue.filter(same)) { removeWaiter(w); w.reject(new LmError('model_not_found', `没有这个模型：${T}`)); } continue; }
+        for (const w of queue.filter(same)) { removeWaiter(w); w.resolve(acquire(rec, w)); }
         emit();
         continue;
       }
@@ -237,20 +245,20 @@ export function createSupervisor(deps) {
       if (cur && cur.phase !== 'on') return;           // 加载 / 卸载中：等它结束再说
       if (cur && cur.inflight.size) return;            // 等手上的请求做完（release 会再 pump）
       busy = true;
-      doSwitch(T, head.who).finally(() => { busy = false; emit(); pump(); });
+      doSwitch(T, head.who, D).finally(() => { busy = false; emit(); pump(); });
       return;
     }
     resetIdle();
   }
 
-  async function doSwitch(T, who) {
+  async function doSwitch(T, who, D = '') {
     try {
-      if (cur) await unloadInternal(cur.id === T ? 'reload' : 'switch');
-      await loadInternal(T, who);
+      if (cur) await unloadInternal(isCur(T, D) ? 'reload' : 'switch');
+      await loadInternal(T, who, D);
     } catch (e) {
       const err = e instanceof LmError ? e : new LmError('local_model_unavailable', String(e?.message || e));
       lastError = { id: T, message: err.message, at: Date.now() };
-      for (const w of queue.filter((x) => x.id === T)) { removeWaiter(w); w.reject(err); }
+      for (const w of queue.filter((x) => x.id === T && (x.dep || '') === D)) { removeWaiter(w); w.reject(err); }
     }
   }
 
@@ -278,9 +286,9 @@ export function createSupervisor(deps) {
     return port;
   }
 
-  async function loadInternal(id, who) {
-    const rec = registry.model(id);
-    if (!rec) throw new LmError('model_not_found', `没有这个模型：${id}`);
+  async function loadInternal(id, who, dep = '') {
+    const rec = registry.modelAt(id, dep);
+    if (!rec) throw new LmError('model_not_found', `没有这个模型：${id}${dep ? `@${dep}` : ''}`);
     const missing = missingOf(rec);
     if (missing.length) throw new LmError('local_model_unavailable', `「${rec.label}」缺文件：${missing.slice(0, 3).join('、')}${missing.length > 3 ? ` 等 ${missing.length} 个` : ''}`);
     const mod = engineMod(rec.kind);
@@ -289,8 +297,9 @@ export function createSupervisor(deps) {
     const logFile = paths?.engineLog ? paths.engineLog(id) : undefined;
     const expectMs = expectMsOf(rec);
     const cancel = new AbortController();
-    cur = { id, kind: rec.kind, phase: 'loading', handle: null, port, since: Date.now(), by: who, reason: who === 'page' ? 'manual' : 'request', loadStart: Date.now(), expectMs, inflight: new Set(), stale: false, cancel, pct: 0 };
-    for (const w of queue) if (w.id === id) { w.loadAt = w.loadAt || Date.now(); if (w.timer) { clearTimeout(w.timer); w.timer = null; } }
+    const D = depOf(rec);
+    cur = { id, dep: D, kind: rec.kind, phase: 'loading', handle: null, port, since: Date.now(), by: who, reason: rec.trial ? 'test' : who === 'page' ? 'manual' : 'request', loadStart: Date.now(), expectMs, inflight: new Set(), stale: false, cancel, pct: 0 };
+    for (const w of queue) if (w.id === id && (w.dep || '') === D) { w.loadAt = w.loadAt || Date.now(); if (w.timer) { clearTimeout(w.timer); w.timer = null; } }
     emit();
     if (who && who !== 'page') {
       const secs = Math.round(expectMs / 1000);
@@ -301,12 +310,12 @@ export function createSupervisor(deps) {
     try {
       handle = await mod.start(rec, engine, { port, logFile, templatesDir: paths?.templates });
       cur.handle = handle;
-      ledgerAdd({ pid: handle.pid, created: handle.created || 0, ...(handle.wrapper ? { wrapper: handle.wrapper, wrapperCreated: handle.wrapperCreated || 0 } : {}), modelId: id, kind: rec.kind, port, startedAt: Date.now() });
+      ledgerAdd({ pid: handle.pid, created: handle.created || 0, ...(handle.wrapper ? { wrapper: handle.wrapper, wrapperCreated: handle.wrapperCreated || 0 } : {}), modelId: id, ...(D ? { dep: D } : {}), kind: rec.kind, port, startedAt: Date.now(), ...(handle.v2 ? { v2: true, home: handle.home } : {}) });
       await waitReady(rec, mod, cancel.signal);
       ledgerFix(handle, id);
       const loadMs = Date.now() - cur.loadStart;
       cur.phase = 'on'; cur.pct = 100; cur.since = Date.now();
-      state.update((s) => { s.loadMs = { ...(s.loadMs || {}), [id]: loadMs }; return s; });
+      state.update((s) => { s.loadMs = { ...(s.loadMs || {}), [loadKey(id, D)]: loadMs }; return s; });
       lastError = null;
       log(`「${id}」就绪，用时 ${Math.round(loadMs / 1000)} 秒`);
       emit();
@@ -317,7 +326,7 @@ export function createSupervisor(deps) {
       try { if (handle) await mod.stop(handle, { model: rec, force: true }); } catch {}
       if (handle?.pid) ledgerDel(handle.pid);
       if (handle?.launcher) ledgerDel(handle.launcher);
-      if (cur && cur.id === id) cur = null;
+      if (isCur(id, D)) cur = null;
       emit();
       if (cancelled) throw new LmError('local_model_unavailable', `「${rec.label}」的加载被取消了`);
       const tail = logFile ? tailFile(logFile, 3) : [];
@@ -349,20 +358,24 @@ export function createSupervisor(deps) {
   // 调参自己会收敛（32k 起步只往上调一次，之后只会因借了系统内存往下降），这里另设每个模型每次运行最多 3 次重起兜底。
   function afterLoad(rec, loadMs) {
     const fn = deps.hooks?.afterLoad;
-    if (!fn || rec.userTuned || (tunedOnce.get(rec.id) || 0) >= 3) return;
+    const D = depOf(rec);
+    if (!fn) return;
     const startedAt = cur?.since;
-    Promise.resolve().then(() => fn(registry.model(rec.id) || rec, { loadMs, handle: cur?.handle })).then((r) => {
-      const now = registry.model(rec.id);
-      if (!r || !now || now.userTuned) return;
-      if (r.metaPatch && typeof r.metaPatch === 'object') registry.patchModel(rec.id, { meta: r.metaPatch });
+    // 量显存 / 内存（落进这份部署的 meta）照做；自动调参只对在用的那份、没手动调过的
+    const tune = !rec.userTuned && !rec.trial && (tunedOnce.get(rec.id) || 0) < 3 && (!D || registry.model(rec.id)?.dep === D);
+    Promise.resolve().then(() => fn(registry.modelAt(rec.id, D) || rec, { loadMs, handle: cur?.handle, tune })).then((r) => {
+      const now = registry.modelAt(rec.id, D);
+      if (!r || !now) return;
+      if (r.metaPatch && typeof r.metaPatch === 'object') registry.patchDeploy(rec.id, D, { meta: r.metaPatch });
+      if (!tune || now.userTuned) return;
       // 用户在这期间手动改了参数、或者已经换了别的模型：不再按旧测量重起
-      if (!r.launch || now.kind !== 'llamacpp' || !cur || cur.id !== rec.id || cur.since !== startedAt || cur.phase !== 'on') {
+      if (!r.launch || now.kind !== 'llamacpp' || !isCur(rec.id, D) || cur.since !== startedAt || cur.phase !== 'on') {
         if (r.reason && !r.launch) log(`自动调参：「${rec.id}」${r.reason}`);
         return;
       }
       tunedOnce.set(rec.id, (tunedOnce.get(rec.id) || 0) + 1);
       log(`自动调参：「${rec.id}」${r.reason || ''}，按新参数重新加载`);
-      registry.patchModel(rec.id, { launch: { ...now.launch, ...r.launch } });
+      registry.patchDeploy(rec.id, D, { launch: { ...now.launch, ...r.launch } });
       reload(rec.id);
     }).catch((e) => warn('自动调参出错：' + (e?.message || e)));
   }
@@ -384,7 +397,7 @@ export function createSupervisor(deps) {
       else deps.notices?.clear?.('image-busy');
       emit();
     };
-    try { if (c.handle) await mod?.stop(c.handle, { model: registry.model(c.id), onBusy, force: hard }); } catch (e) { warn('停引擎出错：' + (e?.message || e)); }
+    try { if (c.handle) await mod?.stop(c.handle, { model: registry.modelAt(c.id, c.dep) || registry.model(c.id), onBusy, force: hard }); } catch (e) { warn('停引擎出错：' + (e?.message || e)); }
     if (c.handle?.pid) ledgerDel(c.handle.pid);
     if (c.handle?.launcher) ledgerDel(c.handle.launcher);
     c.activity = null;
@@ -393,6 +406,7 @@ export function createSupervisor(deps) {
     emit();
   }
 
+  /** 按在用的那份部署重起（改了参数、换了部署）。 */
   function reload(id) {
     if (!cur || cur.id !== id) return false;
     cur.stale = true;
@@ -418,11 +432,12 @@ export function createSupervisor(deps) {
     }
     const missing = missingOf(rec);
     if (missing.length) throw new LmError('local_model_unavailable', `「${rec.label}」缺文件：${missing.slice(0, 3).join('、')}`);
-    // 快路：就是在跑的那个、没人在排队
-    if (cur && cur.id === rec.id && cur.phase === 'on' && !cur.stale && !queue.length) return acquire(rec, null, who);   // 快路也记上是谁（不然在途 / 最近使用都记成 api）
+    const D = depOf(rec);
+    // 快路：就是在跑的那个（同一份部署）、没人在排队
+    if (isCur(rec.id, D) && cur.phase === 'on' && !cur.stale && !queue.length) return acquire(rec, null, who);   // 快路也记上是谁（不然在途 / 最近使用都记成 api）
     const p = policy();
-    const sameTarget = cur && cur.id === rec.id;
-    const pendingSame = queue.some((w) => w.id === rec.id);
+    const sameTarget = isCur(rec.id, D);
+    const pendingSame = queue.some((w) => w.id === rec.id && (w.dep || '') === D);
     if (!sameTarget && !pendingSame && !force) {
       if (!cur && !queue.length && !busy && !p.autoLoad) throw new LmError('local_model_not_loaded', `「${rec.label}」没有加载，按需加载关着：到 设置 › 插件 › 本机模型 里加载`);
       if ((cur || queue.length) && !p.autoSwitch) {
@@ -434,15 +449,15 @@ export function createSupervisor(deps) {
     return enqueue(rec, { who, sub, signal });
   }
 
-  /** 页面「加载」：手动操作不看自动切换 / 按需加载开关，立即返回。 */
-  function load(id) {
-    const rec = registry.model(id);
-    if (!rec) throw new LmError('model_not_found', `没有这个模型：${id}`);
+  /** 页面「加载」：手动操作不看自动切换 / 按需加载开关，立即返回。dep：点名一份部署（试新部署用），不给 = 在用的那份。 */
+  function load(id, { dep = '' } = {}) {
+    const rec = registry.modelAt(id, dep);
+    if (!rec) throw new LmError('model_not_found', `没有这个模型：${id}${dep ? `@${dep}` : ''}`);
     if (rec.kind === 'external') throw new LmError('local_model_unavailable', '已在跑的服务不用加载');
     if (rec.pending) throw new LmError('local_model_unavailable', `「${rec.label}」还没保存，先确认再加载`);
     const missing = missingOf(rec);
     if (missing.length) throw new LmError('local_model_unavailable', `「${rec.label}」缺文件：${missing.slice(0, 3).join('、')}`);
-    if (cur && cur.id === id && cur.phase !== 'unloading') return { ok: true, already: true };
+    if (isCur(id, depOf(rec)) && cur.phase !== 'unloading' && !cur.stale) return { ok: true, already: true };
     enqueue(rec, { who: 'page', manual: true }).then((l) => l.release()).catch((e) => { lastError = { id, message: e.message, at: Date.now() }; emit(); });
     return { ok: true };
   }
@@ -493,7 +508,7 @@ export function createSupervisor(deps) {
     const head = queue.find((w) => !cur || w.id !== cur.id || cur.stale) || null;
     return {
       current: cur ? {
-        id: cur.id, phase: cur.phase, pct: pctOf(cur), reason: cur.reason, by: cur.by, since: cur.since,
+        id: cur.id, ...(cur.dep ? { dep: cur.dep } : {}), phase: cur.phase, pct: pctOf(cur), reason: cur.reason, by: cur.by, since: cur.since,
         ...(cur.selfMiB != null ? { selfMiB: cur.selfMiB } : {}), ...(cur.sharedMiB != null ? { sharedMiB: cur.sharedMiB } : {}), ...(cur.ramGB != null ? { ramGB: cur.ramGB } : {}),
         inflight: cur.inflight.size, port: cur.port, pid: cur.handle?.pid || null,
         kind: cur.kind,
@@ -524,10 +539,10 @@ export function createSupervisor(deps) {
     state.update((s) => { s.procs = keep; return s; });
     if (cur) return snapshot();
     const models = registry.models();
-    let pick = keep.find((e) => models.some((m) => m.id === e.modelId));
+    let pick = keep.find((e) => models.some((m) => m.id === e.modelId) && (!e.dep || registry.modelAt(e.modelId, e.dep)));
     // 引擎能自己确认的（图像引擎：/health 应答、Key 对、pid 一致）：确认不了就不是自己的——删掉这条台账，不杀、不进「加载中」
     if (pick) {
-      const rec0 = registry.model(pick.modelId);
+      const rec0 = registry.modelAt(pick.modelId, pick.dep || '');
       const m0 = rec0 && engines[rec0.kind];
       if (m0?.confirm && !(await m0.confirm(rec0, pick).catch(() => false))) {
         log(`台账里的进程 ${pick.pid}（${pick.modelId}）对不上图像服务，不认领`);
@@ -538,25 +553,29 @@ export function createSupervisor(deps) {
     let adopted = false;
     // 台账里没有：认一认手工 / 以前的 dimensio 面板起的（同一个模型文件的 llama-server、认得出变体的 Strata）
     if (!pick) {
-      for (const kind of ['llamacpp', 'strata', 'image']) {
+      // 每一份部署都展开成自己的视图（老版 Strata 按配置文件认、llama.cpp 按模型文件认，认的可能是不在用的那份）
+      const views = models.flatMap((m) => (Array.isArray(m.deploys) ? m.deploys.map((d) => registry.modelAt(m.id, d.id)) : [m])).filter(Boolean);
+      outer: for (const kind of ['llamacpp', 'strata', 'image']) {
         const mod = engines[kind];
-        if (!mod?.running || !models.some((m) => m.kind === kind)) continue;
-        const eng = kind === 'strata' ? registry.engines().find((x) => x.kind === 'strata') : null;
-        let list = [];
-        try { list = await mod.running(models, eng); } catch {}
-        const known = list.find((r) => r.modelId);
-        if (known) { pick = { pid: known.pid, created: known.created, modelId: known.modelId, kind, port: known.port, startedAt: Date.now(), adopted: true }; adopted = true; break; }
-        if (kind === 'strata' && list.length) deps.notices?.set('strata-port', { level: 'warn', text: `${eng?.port || 8081} 被别的程序占着（认不出在跑哪个 Strata 打包），插件不会动它`, action: { label: '体检', open: 'doctor' } });
+        if (!mod?.running || !views.some((m) => m.kind === kind)) continue;
+        const engs = kind === 'strata' ? registry.engines().filter((x) => x.kind === 'strata') : [null];
+        for (const eng of engs) {
+          let list = [];
+          try { list = await mod.running(eng?.channel === 'release' ? models : views, eng); } catch {}
+          const known = list.find((r) => r.modelId);
+          if (known) { pick = { pid: known.pid, created: known.created, modelId: known.modelId, ...(known.dep ? { dep: known.dep } : {}), kind, port: known.port, startedAt: Date.now(), adopted: true, ...(eng?.channel === 'release' ? { v2: true, home: eng.dir } : {}) }; adopted = true; break outer; }
+          if (kind === 'strata' && list.length && eng?.channel !== 'release') deps.notices?.set('strata-port', { level: 'warn', text: `${eng?.port || 8081} 被别的程序占着（认不出在跑哪个 Strata 打包），插件不会动它`, action: { label: '体检', open: 'doctor' } });
+        }
       }
     }
     if (!pick) { emit(); return snapshot(); }
-    const rec = registry.model(pick.modelId);
+    const rec = registry.modelAt(pick.modelId, pick.dep || '') || registry.model(pick.modelId);
     const mod = engines[rec.kind];
-    const handle = { pid: pick.pid, created: pick.created, ...(pick.wrapper ? { wrapper: pick.wrapper, wrapperCreated: pick.wrapperCreated } : {}), ...(pick.launcher ? { launcher: pick.launcher, launcherCreated: pick.launcherCreated || 0 } : {}), port: pick.port, kind: rec.kind };
+    const handle = { pid: pick.pid, created: pick.created, ...(pick.wrapper ? { wrapper: pick.wrapper, wrapperCreated: pick.wrapperCreated } : {}), ...(pick.launcher ? { launcher: pick.launcher, launcherCreated: pick.launcherCreated || 0 } : {}), port: pick.port, kind: rec.kind, ...(pick.v2 ? { v2: true, home: pick.home, adopted: true } : {}) };
     if (adopted) ledgerAdd({ ...pick });
     let st = await mod.ready(pick.port, { health: rec.command?.health, model: rec, handle });
     if (st && typeof st === 'object') st = 'loading';   // 加载失败的：下面 waitReady 会报出来并清掉
-    cur = { id: rec.id, kind: rec.kind, phase: st === 'ready' ? 'on' : 'loading', handle, port: pick.port, since: Date.now(), by: 'claim', reason: 'claim', loadStart: pick.startedAt || Date.now(), expectMs: expectMsOf(rec), inflight: new Set(), stale: false, cancel: new AbortController(), pct: 0 };
+    cur = { id: rec.id, dep: depOf(rec), kind: rec.kind, phase: st === 'ready' ? 'on' : 'loading', handle, port: pick.port, since: Date.now(), by: 'claim', reason: 'claim', loadStart: pick.startedAt || Date.now(), expectMs: expectMsOf(rec), inflight: new Set(), stale: false, cancel: new AbortController(), pct: 0 };
     log(`认领在跑的「${rec.id}」（PID ${pick.pid}，端口 ${pick.port}${adopted ? '，不是插件起的' : ''}）`);
     emit();
     if (cur.phase === 'loading') {
@@ -648,7 +667,7 @@ export function createSupervisor(deps) {
     ensure, load, unload, unloadWait, cancelLoad, forceSwitch, cancelQueue, reload, claim, stopAll, dispose,
     snapshot, modelState, missingOf, setMeasured, setActivity, waiting, healthTick,
     policyChanged: () => { resetIdle(); emit(); },
-    current: () => (cur ? { id: cur.id, phase: cur.phase, port: cur.port, handle: cur.handle, kind: cur.kind } : null),
+    current: () => (cur ? { id: cur.id, dep: cur.dep || '', phase: cur.phase, port: cur.port, handle: cur.handle, kind: cur.kind } : null),
     externalOk: (id) => extOk.get(id) || null,
     noteExternal: (id, ok) => extOk.set(id, { ok, at: Date.now() }),
     _queue: () => queue.map((w) => ({ id: w.id, who: w.who })),

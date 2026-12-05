@@ -10,8 +10,11 @@
 import path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { launchDetached, killPid, procsByName, alive } from '../proc.mjs';
+import { releaseHome } from '../strata-cli.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 新版（发行版，%LOCALAPPDATA%\Strata）的进程不归这里管：命令行里带发行版目录的一律跳过
+const ofRelease = (cmdline) => { const h = releaseHome(); return !!h && String(cmdline || '').toLowerCase().includes(h.toLowerCase()); };
 
 /** Strata 目录里的相对路径（..\Strata-data\… 这种）→ 绝对路径。 */
 export function resolveIn(engine, rel) {
@@ -74,7 +77,7 @@ export function configOf(cmdline) {
 /** 在跑的 Strata：serve.server（--engine strata）。按配置文件认是哪个模型。 */
 export async function servers() {
   const rows = await procsByName(['python.exe', 'python3.exe', 'python']).catch(() => []);
-  return rows.filter((r) => /serve.server|serve[\\/]server\.py/i.test(r.cmdline) && /--engine"?\s+"?strata/i.test(r.cmdline));
+  return rows.filter((r) => /serve.server|serve[\\/]server\.py/i.test(r.cmdline) && /--engine"?\s+"?strata/i.test(r.cmdline) && !ofRelease(r.cmdline));
 }
 
 export async function running(models = [], engine) {
@@ -82,13 +85,13 @@ export async function running(models = [], engine) {
   return list.map((p) => {
     const cfg = configOf(p.cmdline);
     const m = models.find((x) => x.kind === 'strata' && (x.strata?.configs || []).map((c) => c.toLowerCase()).includes(cfg));
-    return { pid: p.pid, created: p.created, port: engine?.port || 8081, config: cfg, ...(m ? { modelId: m.id } : {}) };
+    return { pid: p.pid, created: p.created, port: engine?.port || 8081, config: cfg, ...(m ? { modelId: m.id, ...(m.dep ? { dep: m.dep } : {}) } : {}) };
   });
 }
 
 export async function stop(handle) {
   for (const p of await servers()) await killPid(p.pid);
-  const eng = await procsByName(['strata-vision.exe', 'strata.exe']).catch(() => []);
+  const eng = (await procsByName(['strata-vision.exe', 'strata.exe']).catch(() => [])).filter((x) => !ofRelease(x.cmdline));
   for (const p of eng.filter((x) => x.name.toLowerCase() === 'strata-vision.exe')) await killPid(p.pid);
   for (const p of eng.filter((x) => x.name.toLowerCase() === 'strata.exe')) await killPid(p.pid);
   if (handle?.pid) await killPid(handle.pid);

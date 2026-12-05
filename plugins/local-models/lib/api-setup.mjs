@@ -143,9 +143,12 @@ export async function registerSetupRoutes(ctx, deps) {
     ...(it.detect ? { detect: it.detect } : {}),
   });
   if (deps.setup) deps.setup.downloads = () => downloads.list().map(dlView);
+  // 下载器本身（试 Strata 部署要补分片时用：任务带 extra.strata，下完不登记成待确认的模型）
+  if (deps.setup) deps.setup.dl = downloads;
 
   // 下载完：登记成「待确认」的模型（页面「保存 / 保存并加载试试」时去掉 pending）；快速开始自己登记，不走这里
   async function onDownloaded(it) {
+    if (it.extra?.strata) return;   // 给 Strata 部署补的分片：试部署的任务自己接着做
     const main = it.files.find((f) => f.role === 'model') || it.files[0];
     const pick = (role) => it.files.find((f) => f.role === role)?.dest;
     const g = await readGguf(main.dest);

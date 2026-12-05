@@ -14,6 +14,8 @@
 - **每天核对一次**：已下载模型的远端文件变了（作者重新上传）会提示；llama.cpp 出了新版会提示。
 - **Media Studio 的本机图像模型（0.2.0 起）**：Qwen Image 2.1 也归插件管，和文本模型轮流用一张显卡——Studio 要出图时按需加载，文本模型在回话就等它说完再换；图正在画时不打断，画完再换回去。Studio 以前装好的（例如 `E:\LLM\qwen-image-2.1`）第一次启用时自动登记进来；没装过的在「添加模型 › 图像模型」里一键安装（Windows），别的系统给照着做的说明。图像模型只给 Media Studio 用。
 - **已在跑的服务认得出 vLLM / SGLang**：上下文按它报的 `max_model_len`，思考写法按型号名猜（详情里可改）。
+- **一个模型多份部署（0.3.0 起）**：模型（一套权重）和引擎分开。每个模型可以有几份部署——用 llama.cpp 还是 Strata、哪档文件、启动参数、实测——同一时间用一份，详情页「部署」一节并排对比、一键换。Strata 能跑的模型多一列「用 Strata 试一下」：先算清要下哪些文件、哪些和现有那份共用（硬链接），再试加载、测速、长文找暗号，留下一份带实测的部署，改不改用由你定。agent 菜单里的名字是「模型名 · 引擎」。
+- **Strata 页（0.3.0 起）**：认出官方发行版 Strata（装在 `%LOCALAPPDATA%\Strata`，端口 8082）和以前从源码装的旧版（`E:\Strata`，端口 8081），两版并存；新部署用哪版、查更新、Strata 自己的模型清单（装好挂到已有模型下）、清它准备出来的文件。旧版上的部署不自动迁。
 - **Qwen4（0.2.2 起）**：认 Qwen4 的思考档位（模板只收 xhigh / high / low / off，默认 high；agent 发来 medium 按 high、max 按 xhigh，关思考时采样换成官方「不思考」那组）；MTP 层在模型文件里，不用另挂草稿；约 11.5 GB 的 n-gram 表（最后一个分片）用 `-ot per_layer_token_embd=CPU` 留在内存，显存估算与「放不放得下」都把它扣掉。要 llama.cpp b12972 以上。
 
 ## 怎么开始
@@ -44,7 +46,7 @@
 
 ## 数据放在哪
 
-插件数据目录 `<数据根>/plugin-data/local-models/`：`models.json`（模型登记；`migrations` 记做过的迁移步）、`image-install.json` 与 `logs/install-image.log`（图像模型的安装任务）、`engines.json`（引擎）、`downloads.json`（下载队列）、`quickstart.json`（「帮我装好」进行到哪）、`templates/`（换用的官方聊天模板）、`bin/llama.cpp/<版本>-<后端>/`（插件装的引擎）。卸载插件不删这些。
+插件数据目录 `<数据根>/plugin-data/local-models/`：`models.json`（模型登记，`v:2` 起每个模型带 `deploys[]` 与 `active`；`migrations` 记做过的迁移步；升级前的一层结构备份在 `models.v1.json`）、`image-install.json` 与 `logs/install-image.log`（图像模型的安装任务）、`engines.json`（引擎）、`downloads.json`（下载队列）、`quickstart.json`（「帮我装好」进行到哪）、`templates/`（换用的官方聊天模板）、`bin/llama.cpp/<版本>-<后端>/`（插件装的引擎）。卸载插件不删这些。
 
 图像模型的目录（`venv/`、`model/`、`settings.json`、`runtime.key`）和 Studio 共用：插件停用后 Studio 照旧用同一个目录自己起。新装的默认放在 `<数据根>/local-image/qwen-image-2.1`（和 Studio 不带参数时一致；Studio 另配了目录时装到 Studio 那个）。迁移来的图像模型移除时一律不删文件，插件自己装的才能连文件删。
 
@@ -63,13 +65,14 @@
 ## 已知限制
 
 - 受限仓库（要在 Hugging Face 上同意条款）现在没有填令牌的地方，不进推荐，也下不了。
-- Strata 引擎只在检测到本机装着时出现，不在「帮我装好」里。
+- Strata 引擎只在检测到本机装着时出现，不在「帮我装好」里；它只跑自己清单里的几种混合专家模型，文件按大小 / sha256 认（同一个模型的别的量化它不收）。只在 Windows + RTX 5090 上实测过 0.2.28 跑 Qwen4 35B-A3B（256k）；Strata 页里「装 / 更新 Strata」「从清单装」这两条没有在真机上从头走过。
 - vLLM / SGLang 这类跑原版精度的引擎插件不负责起，只能接已经在跑的（认得出是谁、上下文多大）。
 - 图像模型的 `server.py` 用 bridge 程序目录下 Studio 自带的那份，不在才用插件自带的副本（`lib/engines/qwen-image/`，从 Studio 拷的，协议一致）；安装脚本同理。安装要 Python 3.11 以上（下权重的脚本用了 3.11 才有的 `hashlib.file_digest`）和 git（diffusers 从 GitHub 装）。图像模型的显存只在加载后量一次记下来，没有事先估算。
 
 ## 联调用的环境变量（只在测试实例里设）
 
 - `LOCAL_START_SCRIPT` / `STRATA_START_SCRIPT`：迁移读的启动脚本，指到临时目录里造的假结构，别让测试实例登记真的 E:\LLM / E:\Strata。
+- 新版 Strata 没有开关挡：测试实例照样认出本机 `%LOCALAPPDATA%\Strata`，在测试实例里点「试一下」会真起它、占显卡（端口 8082），先确认正式服没在用显卡。
 - `LM_RECOMMEND_FILE`：换一份推荐清单（格式同 `data/recommend.json`），让「帮我装好」下几 MB 的小模型。
 - `LM_LLAMACPP_API`：llama.cpp 发布页的地址（缺省 GitHub 官方），可指到本地假服务。
 - `LM_LLAMA_PORT_BASE`：llama-server 从哪个端口起找空端口（缺省 8080）。

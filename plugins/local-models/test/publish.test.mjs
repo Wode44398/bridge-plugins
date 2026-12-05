@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSpec, modelSpec, createPublisher } from '../lib/publish.mjs';
-import { cleanModel } from '../lib/registry.mjs';
+import { cleanModel as cleanStored, flatten } from '../lib/registry.mjs';
+// 0.3.0 起 cleanModel 回存盘的样子（分部署）；发布拿的是拍平成在用那份的视图
+const cleanModel = (r) => flatten(cleanStored(r));
 
 const qwen = cleanModel({
   id: 'qwen3.8-27b', label: 'Qwen3.8 27B', kind: 'llamacpp', engine: 'llamacpp-b11435-cuda',
@@ -22,7 +24,7 @@ const plain = cleanModel({ id: 'tiny', kind: 'llamacpp', files: { model: 'E:\\t.
 test('规格写全：上下文 / 输出上限 / 识图 / 思考档位表 / 默认档 / local / loaded / aliases', () => {
   const s = modelSpec(qwen, { loaded: true });
   assert.equal(s.id, 'qwen3.8-27b');
-  assert.equal(s.label, 'Qwen3.8 27B');
+  assert.equal(s.label, 'Qwen3.8 27B · llama.cpp', '菜单里的名字带在用那份部署的引擎');
   assert.deepEqual(s.agents, ['dimensio']);
   assert.equal(s.contextWindow, 131072);
   assert.equal(s.maxOutput, 32768);

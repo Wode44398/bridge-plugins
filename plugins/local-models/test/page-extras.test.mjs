@@ -8,7 +8,9 @@ import { strataEstimate } from '../lib/api.mjs';
 import * as strata from '../lib/engines/strata.mjs';
 import * as llamacpp from '../lib/engines/llamacpp.mjs';
 import { strataRecords, STRATA_RAM_GB } from '../lib/migrate.mjs';
-import { cleanModel } from '../lib/registry.mjs';
+import { cleanModel as cleanStored, flatten } from '../lib/registry.mjs';
+// 0.3.0 起 cleanModel 回存盘的样子（分部署）；这些测试要的是拍平成在用那份的视图
+const cleanModel = (r) => flatten(cleanStored(r));
 import { makeRig, tmpDir } from './helpers.mjs';
 
 test('提示条按钮：只收约定的 open / call 形状', () => {

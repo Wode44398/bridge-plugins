@@ -25,7 +25,7 @@ async function rig(kind, afterLoad) {
   const supervisor = createSupervisor({
     registry, engines: { command: eng, external, llamacpp: eng, strata: eng }, state, paths,
     policy: () => ({ autoLoad: true, autoSwitch: true, idleMinutes: 0, routerPort: 0 }), pollMs: 50, healthMs: 0, llamaPortBase: port,
-    hooks: { afterLoad: async (model, info) => { calls.push({ ctx: model.launch.ctx, loadMs: info.loadMs }); await sleep(30); return afterLoad(calls.length, model); } },
+    hooks: { afterLoad: async (model, info) => { calls.push({ ctx: model.launch.ctx, loadMs: info.loadMs, tune: info.tune }); await sleep(30); return afterLoad(calls.length, model); } },
   });
   const onAt = async (n, ms = 8000) => { const t0 = Date.now(); while (!(supervisor.current()?.phase === 'on' && eng.starts.length >= n)) { if (Date.now() - t0 > ms) throw new Error('等不到加载好'); await sleep(30); } };
   return { t, registry, supervisor, eng, calls, onAt, close: async () => { supervisor.dispose(); eng.killAll(); await sleep(80); t.cleanup(); } };
@@ -69,7 +69,8 @@ test('用户手动改过参数（userTuned）：不调', async () => {
     r.supervisor.load('m1');
     await r.onAt(1);
     await sleep(300);
-    assert.equal(r.calls.length, 0);
+    // 0.3.0 起照样调（要量显存 / 内存记进部署），但 tune 为假：回了新参数也不重起
+    assert.ok(r.calls.every((c) => c.tune === false));
     assert.equal(r.eng.starts.length, 1);
   } finally { await r.close(); }
 });

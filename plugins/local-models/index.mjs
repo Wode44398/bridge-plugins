@@ -10,14 +10,18 @@
 //   图像引擎 lib/engines/qwen-image.mjs、和文本模型共用一个显卡槽（supervisor）、路由 /image/<id>/health|generate（lib/router-image.mjs）、
 //   另发布一个「本机模型 · 图像」服务接管 Studio（takeover: { studio:'local' }，bridge 认 models.takeover.studio 才发）、
 //   迁移第二步（ctx.ops.call('studio.local_image')）、全新安装（lib/image-install.mjs + lib/api-image.mjs）。
+//
+// 第三轮（0.3.0）：一个模型多份部署（lib/registry.mjs），新版 Strata（官方发行版，%LOCALAPPDATA%\Strata，经 strata launch 起）当正式引擎——
+//   lib/engines/strata-any.mjs 按部署分给老版 / 新版；lib/strata-cand.mjs 算「还能用 Strata 跑一份」的候选；lib/jobs.mjs 跑试部署、装 / 更新 Strata、
+//   从清单装、迁旧版的任务（推 job 事件）；lib/api-deploys.mjs 是这些的页面接口。
 
-import { existsSync } from 'node:fs';
+import { existsSync, copyFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dataPaths, ensureDirs } from './lib/paths.mjs';
-import { createStateFile } from './lib/store.mjs';
+import { createStateFile, readJson } from './lib/store.mjs';
 import { createRegistry } from './lib/registry.mjs';
 import * as llamacpp from './lib/engines/llamacpp.mjs';
-import * as strata from './lib/engines/strata.mjs';
+import * as strata from './lib/engines/strata-any.mjs';
 import * as command from './lib/engines/command.mjs';
 import * as external from './lib/engines/external.mjs';
 import * as qwenImage from './lib/engines/qwen-image.mjs';
@@ -25,9 +29,16 @@ import { createSupervisor, LmError, whoName } from './lib/supervisor.mjs';
 import { createRouter } from './lib/router.mjs';
 import { createReqLog } from './lib/reqlog.mjs';
 import { buildSpec, buildImageSpec, createPublisher } from './lib/publish.mjs';
-import { migrate, backfill, migrateLocalImage, STRATA_RAM_GB } from './lib/migrate.mjs';
+import { migrate, backfill, migrateLocalImage, migrateDeploys, detectStrata, RELEASE_ENGINE_ID, STRATA_RAM_GB } from './lib/migrate.mjs';
 import { registerApi, registerSetup, strataEstimate, imageCanDelete } from './lib/api.mjs';
 import { registerImageApi } from './lib/api-image.mjs';
+import { registerDeployApi } from './lib/api-deploys.mjs';
+import * as cli from './lib/strata-cli.mjs';
+import { createCandidates } from './lib/strata-cand.mjs';
+import { createJobs } from './lib/jobs.mjs';
+import { engineLabel, engineShort, depFiles, spdOf, sharedInodes, fileInode, strata2Estimate } from './lib/deploys.mjs';
+import { isStrata2 } from './lib/registry.mjs';
+import { run as runCmd } from './lib/proc.mjs';
 
 const C2_MODULES = ['vram', 'gguf', 'download', 'autotune', 'quickstart', 'llamabin', 'template', 'recommend', 'hw', 'sources', 'accept'];
 
@@ -76,6 +87,8 @@ export async function apply(ctx) {
   };
 
   const modelsFileExisted = existsSync(paths.models);
+  // 0.3.0 起 models.json 换成「一个模型多份部署」的样子（v2）：第一次升级前留一份老的（退回旧版插件时手动换回去）
+  try { const raw = readJson(paths.models, null); const bak = paths.models.replace(/\.json$/i, '.v1.json'); if (raw && raw.v !== 2 && !existsSync(bak)) copyFileSync(paths.models, bak); } catch {}
   const registry = createRegistry(paths);
   // 图像引擎找 server.py / install.ps1：先找 bridge 程序目录下 Studio 自带的那份
   qwenImage.configure({ programRoot: ctx.runtime?.programRoot || '' });
@@ -88,6 +101,15 @@ export async function apply(ctx) {
   } catch (e) { ctx.warn('迁移出错（登记表照常可用）：' + (e?.message || e)); }
   // 早先迁移进来的记录补上后来才有的字段（来源仓库、GGUF 头里的 KV 结构）；补过的不再动
   try { await backfill({ registry, readGguf: c2.gguf?.readGguf }); } catch (e) { ctx.warn('补登记信息出错：' + (e?.message || e)); }
+  // 一个模型多份部署：老版 Strata 的三条并回模型、名字里去掉引擎（只做一次）
+  try { migrateDeploys({ registry, log: (m) => ctx.log(m) }); } catch (e) { ctx.warn('部署迁移出错（登记表照常可用）：' + (e?.message || e)); }
+  // 新版 Strata 在不在、什么版本（老版补上版本号）
+  const detectRelease = async (o = {}) => { try { return await detectStrata({ registry, cli, run: runCmd, ...o }); } catch (e) { ctx.warn('认新版 Strata 出错：' + (e?.message || e)); return registry.engine(RELEASE_ENGINE_ID); } };
+  await detectRelease();
+  const releaseEngine = () => registry.engine(RELEASE_ENGINE_ID);
+  // 候选与任务在后面建好（要用调度、测速）；在那之前的推送不用它们
+  let candidates = null;
+  let jobs = null;
 
   // 迁移第二步：Media Studio 的本机图像模型（已经迁移过文本模型的正式服也跑；做过一次记进 models.json 的 migrations）
   const imageOps = { has: (n) => !!ctx.has?.(n), call: (n, a) => ctx.ops.call(n, a) };
@@ -160,20 +182,29 @@ export async function apply(ctx) {
     measuredAt = Date.now();
     const proc = await import('./lib/proc.mjs');
     let pid = cur.handle.pid;
-    if (cur.kind === 'strata') { try { pid = (await proc.procsByName(['strata.exe']))[0]?.pid || pid; } catch {} }
+    if (cur.kind === 'strata') {
+      // 两版的引擎都叫 strata.exe：新版的命令行在 %LOCALAPPDATA%\Strata 下
+      try {
+        const home = cli.releaseHome().toLowerCase();
+        const v2 = !!cur.handle?.v2 || isStrata2(registry.modelAt(cur.id, cur.dep)?.strata);
+        const rows = await proc.procsByName(['strata.exe']);
+        pid = rows.find((r) => v2 === String(r.cmdline || '').toLowerCase().includes(home))?.pid || pid;
+      } catch {}
+    }
     const out = {};
     if (c2.vram?.processVram) { try { Object.assign(out, (await c2.vram.processVram(pid)) || {}); } catch {} }
     try {
       const ws = await proc.workingSet(pid);
       if (ws > 0) out.ramGB = Math.round(ws / 1e8) / 10;
     } catch {}
-    if (out.ramGB == null && cur.kind === 'strata') { const g = registry.model(cur.id)?.meta?.ramGB; if (g) out.ramGB = g; }
+    if (out.ramGB == null && cur.kind === 'strata') { const g = registry.modelAt(cur.id, cur.dep)?.meta?.ramGB; if (g) out.ramGB = g; }
     supervisor.setMeasured(out);
     return out.dedicatedMiB != null ? out : null;
   };
 
   // 加载后量到的真实显存，经 C2 的 vram.calibrate 落进模型的 meta.calib
-  try { c2.vram?.configureVram?.({ saveCalib: (id, calib) => { if (registry.model(id)) registry.patchModel(id, { meta: { calib } }); } }); } catch {}
+  // 校准落进量的那一份部署（试新部署时在跑的不是在用的那份）
+  try { c2.vram?.configureVram?.({ saveCalib: (id, calib) => { if (!registry.model(id)) return; const c = supervisor.current(); if (c && c.id === id) registry.patchDeploy(id, c.dep || '', { meta: { calib } }); else registry.patchModel(id, { meta: { calib } }); } }); } catch {}
 
   const supervisor = createSupervisor({
     registry, engines: { llamacpp, strata, command, external, image: qwenImage }, state, paths, policy, downloading,
@@ -184,17 +215,27 @@ export async function apply(ctx) {
     log: (m) => ctx.log(m), warn: (m) => ctx.warn(m),
     notices: noticeApi,
     hooks: {
-      afterLoad: async (model, { loadMs }) => {
+      afterLoad: async (model, { loadMs, handle, tune }) => {
         const m = await measure({ force: true });
         // 图像模型：没有估算公式，量到的显存记进 meta.calib（页面「要多少显存」用）；不自动调参
         if (model.kind === 'image') {
           if (m?.dedicatedMiB != null && registry.model(model.id)) registry.patchModel(model.id, { meta: { calib: { vramMiB: m.dedicatedMiB, sharedMiB: m.sharedMiB ?? null, loadMs, launch: model.launch, at: Date.now() } } });
           return null;
         }
+        // 量到的内存（工作集）记进这份部署：部署对比表的「内存」那一格
+        const patch = {};
+        if (m?.ramGB > 0) patch.ramMeasuredGB = m.ramGB;
+        if (model.kind === 'strata') {
+          // Strata：显存是专家缓存吃满的，量到多少记多少；新版第一次起来记下它的 launch profile（之后认在跑的、找准备出来的文件用）
+          if (m?.dedicatedMiB != null) patch.calib = { vramMiB: m.dedicatedMiB, ctx: model.launch?.ctx, kv: model.launch?.kv, vision: !!model.launch?.vision, loadMs, at: Date.now() };
+          if (handle?.profile && isStrata2(model.strata) && model.strata.profile !== handle.profile) { try { registry.patchDeploy(model.id, model.dep || '', { strata: { ...model.strata, profile: handle.profile } }); } catch {} }
+          return Object.keys(patch).length ? { metaPatch: patch } : null;
+        }
         if (m && c2.vram?.calibrate) { try { await c2.vram.calibrate(model.id, model.launch, { dedicatedMiB: m.dedicatedMiB, sharedMiB: m.sharedMiB, loadMs }); } catch {} }
-        // 自动调参只对 llama.cpp：自定义命令的参数插件管不着，Strata 的专家缓存自己吃满显存
-        if (!c2.autotune?.afterLoad || model.kind !== 'llamacpp') return null;
-        return c2.autotune.afterLoad(model, { ...(m || {}), loadMs });
+        // 自动调参只对 llama.cpp 在用的那份、没手动调过的：自定义命令的参数插件管不着，Strata 的专家缓存自己吃满显存
+        if (!tune || !c2.autotune?.afterLoad || model.kind !== 'llamacpp') return Object.keys(patch).length ? { metaPatch: patch } : null;
+        const r = await c2.autotune.afterLoad(model, { ...(m || {}), loadMs });
+        return r ? { ...r, metaPatch: { ...(r.metaPatch || {}), ...patch } } : Object.keys(patch).length ? { metaPatch: patch } : null;
       },
     },
   });
@@ -203,7 +244,7 @@ export async function apply(ctx) {
   const reqlog = createReqLog({ file: paths.requests, oldFile: paths.requestsOld, onAdd: (r) => { try { ctx.bus.toPage('request', r); } catch {} } });
 
   // ── 路由 ──
-  const router = createRouter({ registry, supervisor, reqlog, key, log: (m) => ctx.log(m), warn: (m) => ctx.warn(m) });
+  const router = createRouter({ registry, supervisor, reqlog, key, log: (m) => ctx.log(m), warn: (m) => ctx.warn(m), depLabel: (rec) => engineLabel(rec, registry) });
   async function startRouter() {
     const st = state.get();
     const wanted = Number(policy().routerPort) || 8090;
@@ -240,6 +281,7 @@ export async function apply(ctx) {
   // ── 快照（契约 5.1）──
   const estCache = new Map();
   async function estOf(m) {
+    if (m.kind === 'strata' && isStrata2(m.strata)) return { total: null, ramGB: strata2Estimate(m, m.launch).ram.needGB };
     if (m.kind === 'strata') return { total: null, ramGB: strataEstimate(m, m.launch).ram.needGB };   // Strata 的显存由专家缓存吃满，看内存
     if (m.kind === 'image') return { total: m.meta?.calib?.vramMiB ?? null };                         // 图像模型：加载后量到的
     if (!c2.vram?.estimate || m.kind === 'external' || m.kind === 'command') return null;
@@ -253,6 +295,35 @@ export async function apply(ctx) {
   }
   // ModelView：记录 + 状态（on / loading / off / missing / downloading / pending）+ 缺的文件 + 文件清单 + 显存估算
   const ENGINE_MODS = { llamacpp, strata, command, external, image: qwenImage };
+  // 一份部署的页面视图：引擎名、对比表的数、在不在用
+  async function depViews(m, gpuAvail) {
+    const views = m.deploys.map((d) => registry.modelAt(m.id, d.id)).filter(Boolean);
+    const files = views.map((v) => depFiles(v, ENGINE_MODS, registry, { templatesDir: paths.templates }));
+    const shared = sharedInodes(files);
+    const lm = state.get().loadMs || {};
+    return { shared, files, list: views.map((v, i) => {
+      const d = m.deploys.find((x) => x.id === v.dep);
+      const llamaMax = v.kind === 'llamacpp' ? llamaMaxCtx(v, gpuAvail) : null;
+      return {
+        id: d.id, kind: d.kind, engine: d.engine, build: d.build || v.meta?.quant || '', launch: d.launch, userTuned: d.userTuned, ...(d.trial ? { trial: true } : {}),
+        ...(d.strata ? { strata: isStrata2(d.strata) ? { family: d.strata.family, model: d.strata.model, ...(d.strata.modelPath ? { modelPath: d.strata.modelPath } : {}) } : { variant: d.strata.variant } } : {}),
+        active: d.id === m.active, label: engineLabel(v, registry), short: engineShort(v),
+        spd: spdOf(v, { files: files[i], shared, loadMs: lm[`${m.id}@${d.id}`] ?? (d.id === m.active ? lm[m.id] : null), llamaMax }),
+        ...(v.meta?.bench ? { bench: v.meta.bench } : {}),
+      };
+    }) };
+  }
+  // llama.cpp 这份按现在的参数最多放得下多少上下文（估算，余量 0.5 GB）；现在开着的那档总算放得下（它就在这么跑）
+  function llamaMaxCtx(v, avail) {
+    if (!c2.vram?.estimate || !avail) return null;
+    const top = Math.max(v.meta?.ctxTrain || 0, v.launch?.ctx || 0, 32_768);
+    let best = null;
+    for (const c of [32_768, 65_536, 131_072, 196_608, 262_144, 524_288, 1_048_576]) {
+      if (c > top) break;
+      try { const e = c2.vram.estimate(v, { ...v.launch, ctx: c }); if (e && e.total + 512 <= avail) best = c; } catch {}
+    }
+    return Math.max(best || 0, v.launch?.ctx || 0) || null;
+  }
   async function view(m) {
     const missing = m.kind === 'external' ? [] : supervisor.missingOf(m);
     const dl = downloads().find((d) => d.modelId === m.id && activeDl(d));
@@ -262,9 +333,25 @@ export async function apply(ctx) {
     let fileList = [];
     try { fileList = ENGINE_MODS[m.kind]?.fileList?.(m, registry.engineFor(m), { templatesDir: paths.templates }) || []; } catch {}
     const meta = m.kind === 'strata' && m.meta?.ramGB == null && STRATA_RAM_GB[m.strata?.variant] ? { ...m.meta, ramGB: STRATA_RAM_GB[m.strata.variant] } : m.meta;
+    let deploys = null;
+    if (Array.isArray(m.deploys)) {
+      let avail = null;
+      try { const g = await gpu(); if (g?.totalMiB) avail = g.totalMiB - Math.max(0, (g.usedMiB || 0) - (supervisor.snapshot().current?.selfMiB || 0)); } catch {}
+      const dv = await depViews(m, avail);
+      deploys = dv.list;
+      // 文件一节：和别的部署共用的那几个文件标上「和 X 那份共用」
+      const others = dv.list.filter((d) => !d.active);
+      fileList = fileList.map((f) => {
+        const k = fileInode(f.path);
+        if (!k || !dv.shared.has(k) || f.role === '引擎程序') return f;   // 引擎本体同一版本自然共用，不算「几份部署共用的文件」
+        const with_ = others.filter((d, i) => dv.files[m.deploys.findIndex((x) => x.id === d.id)]?.some((g) => fileInode(g.path) === k)).map((d) => d.short);
+        return with_.length ? { ...f, sharedWith: [...new Set(with_)] } : f;
+      });
+    }
     return {
       ...m, meta,
       ...(m.external?.apiKey ? { external: { ...m.external, apiKey: '••••' } } : {}),
+      ...(deploys ? { deploys, engineLabel: engineLabel(m, registry), tryOn: candidates?.view(m.id) || null } : {}),
       state: stateName, missing, fileList,
       ...(m.kind === 'image' ? { canDeleteFiles: imageCanDelete(m) } : {}),   // 插件自己装的才能连文件删（迁移来的是 Studio 原来的目录）
       ...(dl ? { download: { id: dl.id, pct: dl.pct ?? 0 } } : {}),   // pct 0–100
@@ -301,13 +388,14 @@ export async function apply(ctx) {
     return {
       gpu: g ? { name: g.name, totalMiB: g.totalMiB, usedMiB: g.usedMiB, backend: g.backend, others } : null,
       ram,
-      current: s.current ? { id: s.current.id, phase: s.current.phase, pct: s.current.pct, reason: s.current.reason, by: s.current.by, since: s.current.since, ...(s.current.selfMiB != null ? { selfMiB: s.current.selfMiB } : {}), ...(s.current.sharedMiB != null ? { sharedMiB: s.current.sharedMiB, spillMiB: spillOf(s.current) } : {}), ...(s.current.ramGB != null ? { ramGB: s.current.ramGB } : {}), inflight: s.current.inflight, kind: s.current.kind, ...(s.current.gen ? { gen: s.current.gen } : {}) } : null,
+      current: s.current ? { id: s.current.id, ...(s.current.dep ? { dep: s.current.dep, depLabel: engineLabel(registry.modelAt(s.current.id, s.current.dep) || {}, registry) } : {}), phase: s.current.phase, pct: s.current.pct, reason: s.current.reason, by: s.current.by, since: s.current.since, ...(s.current.selfMiB != null ? { selfMiB: s.current.selfMiB } : {}), ...(s.current.sharedMiB != null ? { sharedMiB: s.current.sharedMiB, spillMiB: spillOf(s.current) } : {}), ...(s.current.ramGB != null ? { ramGB: s.current.ramGB } : {}), inflight: s.current.inflight, kind: s.current.kind, ...(s.current.gen ? { gen: s.current.gen } : {}) } : null,
       queue: s.queue,
       lastUse: s.lastUse,
       policy: policy(),
       models: await Promise.all(registry.models().map(view)),
       engines: registry.engines(),
       currentEngine: registry.currentEngine(),
+      strataDefault: registry.strataCurrent(),
       downloads: downloads(),
       router: { url: router.url, port: router.port, keyTail: key().slice(-4) },
       today: reqlog.today(),
@@ -331,26 +419,76 @@ export async function apply(ctx) {
       try { ctx.bus.toPage('state', await snapshot()); } catch (e) { ctx.warn('推状态出错：' + (e?.message || e)); }
     }, 200);
   }
-  registry.onChange(() => broadcastSoon());
+  registry.onChange(() => { broadcastSoon(); candidates?.refreshSoon(); });
 
-  // ── 测速：经自己的路由跑一句，取引擎报的速度 ──
-  async function bench(id) {
+  // ── 测速：经自己的路由跑三句，取速度（引擎报的；新版 Strata 不报，路由按首字与结束时间算）──
+  //   一句不思考的中文（首字、生成）、一句开思考的小题（开思考时的生成）、一段约 8000 token 的长文（读入）。
+  //   name 可以点名一份部署（`<id>@<部署>`，试新部署时用）。
+  async function chatOnce(name, body, { signal } = {}) {
     if (!router.port) throw new LmError('local_model_unavailable', '模型路由没起来');
     const t0 = Date.now();
     const r = await fetch(`${router.url}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key()}`, 'x-bridge-agent': 'bench' },
-      body: JSON.stringify({ model: id, stream: true, max_tokens: 200, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'user', content: '用三句话介绍一下你自己。' }] }),
-      signal: AbortSignal.timeout(30 * 60_000),
+      body: JSON.stringify({ model: name, stream: true, stream_options: { include_usage: true }, ...body }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]) : AbortSignal.timeout(30 * 60_000),
     });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.error?.message || `测速失败（${r.status}）`), { status: r.status }); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.error?.message || `请求失败（${r.status}）`), { status: r.status }); }
     const text = await r.text();
     const { sseWatcher } = await import('./lib/reqlog.mjs');
     const w = sseWatcher(); w.feed(text); const d = w.done();
-    if (d.error) throw Object.assign(new Error(d.error.message || '测速失败'), { status: 502 });
+    if (d.error) throw Object.assign(new Error(d.error.message || '请求失败'), { status: 502 });
     const last = reqlog.last();
-    return { ttft: last?.ttftMs ?? (d.firstAt ? d.firstAt - t0 : null), prefill: d.usage.pfTps, decode: d.usage.genTps };
+    let content = '';
+    for (const line of text.split(/\r?\n/)) { if (!line.startsWith('data:')) continue; try { const j = JSON.parse(line.slice(5)); content += j?.choices?.[0]?.delta?.content || ''; } catch {} }
+    return { ttft: last?.ttftMs ?? (d.firstAt ? d.firstAt - t0 : null), pfTps: last?.pfTps ?? d.usage.pfTps, genTps: last?.genTps ?? d.usage.genTps, inT: last?.inT ?? d.usage.inT, content, ms: Date.now() - t0 };
   }
+  async function bench(name, { signal } = {}) {
+    const a = await chatOnce(name, { max_tokens: 200, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'user', content: '用三句话介绍一下你自己。' }] }, { signal });
+    let think = null;
+    try { think = (await chatOnce(name, { max_tokens: 600, reasoning_effort: 'high', messages: [{ role: 'user', content: '一个水池有甲乙两个进水管和丙一个出水管。单开甲 6 小时注满，单开乙 8 小时注满，单开丙 12 小时放空。三管齐开，几小时注满？' }] }, { signal })).genTps; } catch {}
+    let long = null;
+    try {
+      const { buildHaystack } = await import('./lib/accept.mjs');
+      long = await chatOnce(name, { max_tokens: 8, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'user', content: buildHaystack(8000, 'bench-' + Date.now().toString(36)) + '\n\n用一个词回答：上面这段讲的是什么？' }] }, { signal });
+    } catch {}
+    return { ttft: a.ttft, decode: a.genTps, ...(think ? { think } : {}), prefill: long?.pfTps ?? a.pfTps, prefillTokens: long?.inT || 0 };
+  }
+  // 长文里找暗号：上下文开到 20 万以上的部署试一次真读满（试新部署时用）
+  async function needle(name, tokens, { signal, onProgress } = {}) {
+    const { buildHaystack } = await import('./lib/accept.mjs');
+    const secret = `青石板-${Math.floor(1000 + Math.random() * 9000)}`;
+    const t0 = Date.now();
+    const tick = onProgress ? setInterval(() => onProgress(Math.min(0.95, ((Date.now() - t0) / 1000) / Math.max(10, tokens / 6000))), 1000) : null;
+    try {
+      const r = await chatOnce(name, { max_tokens: 64, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'user', content: buildHaystack(tokens, secret) + '\n\nThe text above contains a secret code. Reply with the code only.' }] }, { signal });
+      return { pass: r.content.includes(secret), secret, answer: r.content.trim().slice(0, 80), secs: (r.ttft || r.ms) / 1000, prefillTps: r.pfTps, tokens: r.inT || tokens };
+    } finally { if (tick) clearInterval(tick); }
+  }
+
+  // ── 新版 Strata 的候选与任务 ──
+  candidates = createCandidates({
+    registry, releaseEngine, log: (m) => ctx.log(m), onChange: () => broadcastSoon(),
+    net: () => setup.net?.() || {},
+    listFiles: (hub, repo, net) => (c2.sources?.listFiles ? c2.sources.listFiles(hub, repo, net) : Promise.reject(new Error('列仓库文件的模块不在'))),
+    availMiB: () => null,
+  });
+  ctx.onDispose(() => candidates.dispose());
+  jobs = createJobs({
+    registry, supervisor, candidates, releaseEngine, detectRelease, bench, needle,
+    emit: (type, payload) => { try { ctx.bus.toPage(type, payload); } catch {} },
+    log: (m) => ctx.log(m),
+    dl: () => setup.dl || null,
+    publish: () => publishAll(), refresh: () => broadcastSoon(),
+    fetchText: async (url, { signal } = {}) => {
+      if (!c2.sources?.getText) throw new Error('下载模块不在');
+      const net = setup.net?.() || {};
+      return c2.sources.withRoute('github', net, (proxy) => c2.sources.getText(url, { proxy, signal }));
+    },
+    powershellFile: (file, { timeout } = {}) => runCmd('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { timeout }),
+  });
+  ctx.onDispose(() => jobs.dispose());
+  candidates.refreshSoon(3000);
 
   // ── 页面接口 ──
   const deps = {
@@ -361,9 +499,11 @@ export async function apply(ctx) {
     routerInfo: () => ({ url: router.url, port: router.port, key: key() }),
     emit: (type, payload) => { try { ctx.bus.toPage(type, payload); } catch {} },
     LmError,
+    candidates, jobs, releaseEngine, detectRelease, cli,
   };
   const api = registerApi(ctx, deps);
   deps.route = api.route;          // C2 用同一个包装登记接口（只给主机、读 JSON 体、出错回 { error }）
+  try { registerDeployApi(ctx, deps); } catch (e) { ctx.warn('挂部署接口出错：' + (e?.message || e)); }
   await registerSetup(ctx, deps);
   // 图像模型的安装 / 登记（第二轮契约 3.7）
   try { registerImageApi(ctx, { ...deps, dataRoot: ctx.runtime?.dataRoot || '', afterRegister: syncImageEngine }); } catch (e) { ctx.warn('挂图像模型接口出错：' + (e?.message || e)); }
@@ -373,7 +513,8 @@ export async function apply(ctx) {
     const s = supervisor.snapshot();
     const items = [{ label: '路由', value: router.url || '没起来' }, { label: '今天', value: `${reqlog.today().n} 次请求` }];
     if (s.current) {
-      const label = registry.model(s.current.id)?.label || s.current.id;
+      const r0 = registry.modelAt(s.current.id, s.current.dep || '') || registry.model(s.current.id);
+      const label = r0 ? `${r0.label}${engineShort(r0) ? ` · ${engineShort(r0)}` : ''}` : s.current.id;
       if (s.current.phase === 'loading') return { tone: 'warn', text: `正在加载 ${label}（${s.current.pct}%）`, items };
       if (s.current.phase === 'unloading') return { tone: 'idle', text: `正在卸载 ${label}`, items };
       if (s.current.gen) return { tone: 'ok', text: `${whoName(s.current.gen.who)} 正在用 ${label} 生成${s.current.gen.steps ? `（第 ${s.current.gen.step} / ${s.current.gen.steps} 步）` : ''}`, items };

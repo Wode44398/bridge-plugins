@@ -78,7 +78,7 @@ test('登记表：坏记录丢掉、id 规范、别名不撞、原子写没有�
     assert.equal(reg.engineFor(reg.model('a')).id, 'llamacpp-b1-cuda', '记录里的引擎不在了退到默认那台');
     assert.ok(readdirSync(t.dir).every((f) => !f.endsWith('.tmp')));
     const j = JSON.parse(readFileSync(paths.models, 'utf8'));
-    assert.equal(j.v, 1);
+    assert.equal(j.v, 2, '0.3.0 起存盘是分部署的样子');
     assert.equal(j.models.length, 2);
   } finally { t.cleanup(); }
 });

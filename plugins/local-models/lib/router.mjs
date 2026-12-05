@@ -135,6 +135,8 @@ export function createRouter(deps) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) { sendJson(res, 400, errJson('invalid_request_error', '请求体要是一个对象')); return; }
     const rec = registry.find(body.model);
     rec0.model = rec?.id || String(body.model || '').slice(0, 64);
+    // 哪一份部署答的（「llama.cpp b12977」「Strata 0.2.28」），请求记录里给页面看
+    if (rec?.dep) { try { rec0.dep = deps.depLabel?.(rec) || rec.dep; } catch {} }
     if (!rec) {
       sendJson(res, 404, errJson('model_not_found', `没有这个模型：${String(body.model || '（没写）').slice(0, 64)}`));
       record({ status: 404, error: 'model_not_found' });
@@ -176,7 +178,8 @@ export function createRouter(deps) {
     // ── 等调度放行 ──
     let lease = null;
     const waitSignal = stream ? client.signal : AbortSignal.any([client.signal, AbortSignal.timeout(nonStreamWaitMs)]);
-    const settled = supervisor.ensure(rec.id, { who, sub, signal: waitSignal }).then((l) => ({ l }), (e) => ({ e }));
+    // 带上是哪份部署：点名「模型@部署」（试新部署时测速）要等的是那一份，不能被当成在用的那份把它换下去
+    const settled = supervisor.ensure(rec.dep ? `${rec.id}@${rec.dep}` : rec.id, { who, sub, signal: waitSignal }).then((l) => ({ l }), (e) => ({ e }));
     let got = null;
     if (stream) {
       got = await Promise.race([settled, sleep(quickMs).then(() => null)]);
@@ -244,6 +247,10 @@ export function createRouter(deps) {
         const r = w.done();
         usage = r.usage;
         if (r.firstAt) ttftMs = r.firstAt - tSend;
+        // 引擎没给 timings（新版 Strata 只给 usage）：按首字时间和结束时间自己算
+        const tEnd = Date.now();
+        if (usage.genTps == null && usage.outT > 1 && r.firstAt) usage.genTps = Math.round(((usage.outT - 1) / Math.max(0.001, (tEnd - r.firstAt) / 1000)) * 10) / 10;
+        if (usage.pfTps == null && usage.inT > 0 && r.firstAt) usage.pfTps = Math.round((usage.inT / Math.max(0.001, (r.firstAt - tSend) / 1000)) * 10) / 10;
         if (lease.signal.aborted && !client.signal.aborted) { error = 'local_model_busy'; status = 409; sseError('local_model_busy', '本机模型被手动切换了，这条回复中断了'); }
         else if (!r.sawDone && !res.writableEnded) { error = 'engine_error'; status = 502; sseError('engine_error', '引擎的回复中途断了'); }
         else if (r.error) { error = 'engine_error'; status = 502; try { res.end(); } catch {} }

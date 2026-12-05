@@ -1,0 +1,43 @@
+{
+  "note": "Strata 能跑的模型（照 Strata 0.2.28 自己的表：setup.py 的 MODELS / FAMILIES、strata_control 的 qwen4_family / hy4_family、QWEN36_FILES）。family / model 就是 strata launch / strata install 的 --family / --model。gb 是要下载的大约大小（装之前插件再跑一次 strata launch --plan 拿准数），ramGB 是 Strata 说的内存要求。",
+  "strata": "0.2.28",
+  "families": [
+    {
+      "k": "qwen4-35b-a3b", "title": "Qwen4 35B-A3B", "sub": "35B 混合专家，每次只算 3B；原生 1M 上下文", "arch": ["qwen4exp", "qwen4_moe"], "template": "qwen4",
+      "builds": [
+        { "k": "ultra", "model": "Ultra", "title": "Strata Ultra", "by": "Strata 官方包", "gb": 40.0, "ramGB": 48, "fit": "32 GB 显卡用这档" },
+        { "k": "balanced", "model": "Balanced", "title": "Strata Balanced", "by": "Strata 官方包", "gb": 34.5, "ramGB": 40, "fit": "24 GB 显卡" },
+        { "k": "compact", "model": "Compact", "title": "Strata Compact", "by": "Strata 官方包", "gb": 23.4, "ramGB": 32, "fit": "12 GB 显卡" },
+        { "k": "ud-q4_k_xl", "model": "UD-Q4_K_XL", "title": "UD-Q4_K_XL", "by": "Unsloth GGUF", "gb": 36.2, "ramGB": 48, "fit": "Unsloth 的默认档" },
+        { "k": "ud-iq4_xs", "model": "UD-IQ4_XS", "title": "UD-IQ4_XS", "by": "Unsloth GGUF", "gb": 32.0, "ramGB": 40, "fit": "整个放得进 24 GB 显卡，快一些" },
+        { "k": "ud-iq3_xxs", "model": "UD-IQ3_XXS", "title": "UD-IQ3_XXS", "by": "Unsloth GGUF", "gb": 28.7, "ramGB": 32, "fit": "最小，给 12–16 GB 显卡" }
+      ]
+    },
+    {
+      "k": "qwen", "title": "Qwen3.8 Flash-Next 125B", "sub": "125B 混合专家，每次算 6B；专家放内存，显卡当缓存", "arch": ["qwen4_exp"], "template": "qwen38",
+      "builds": [
+        { "k": "iq3_s", "model": "IQ3_S", "title": "IQ3_S", "by": "ISTA-DASLab", "gb": 83.6, "ramGB": 62, "fit": "质量最好；要 64 GB 以上内存" },
+        { "k": "iq3_xxs", "model": "IQ3_XXS", "title": "IQ3_XXS", "by": "ISTA-DASLab", "gb": 75.8, "ramGB": 56, "fit": "质量好一些，慢一些" },
+        { "k": "iq2_xs", "model": "IQ2_XS", "title": "IQ2_XS", "by": "ISTA-DASLab", "gb": 68.0, "ramGB": 48, "fit": "比 Q2_0 好一点，速度相近" },
+        { "k": "q2_0", "model": "Q2_0", "title": "Q2_0", "by": "ISTA-DASLab", "gb": 66.4, "ramGB": 48, "fit": "最快、最省" },
+        { "k": "nvfp4-qad", "family": "nvfp4", "model": "NVFP4-QAD", "title": "NVFP4（QAD）", "by": "NVIDIA", "gb": 102.2, "ramGB": 72, "fit": "RTX 50 系有 FP4 张量核" }
+      ]
+    },
+    {
+      "k": "qwen36", "title": "Qwen3.6 35B-A3B", "sub": "Qwen4 的上一代，同样的分词", "arch": ["qwen35moe"], "template": "qwen38",
+      "builds": [
+        { "k": "ud-q4_k_xl", "model": "UD-Q4_K_XL", "title": "UD-Q4_K_XL", "by": "Unsloth GGUF", "gb": 22.9, "ramGB": 32 },
+        { "k": "ud-q6_k_xl", "model": "UD-Q6_K_XL", "title": "UD-Q6_K_XL", "by": "Unsloth GGUF", "gb": 32.6, "ramGB": 44 },
+        { "k": "q8_0", "model": "Q8_0", "title": "Q8_0", "by": "Unsloth GGUF", "gb": 37.8, "ramGB": 52 }
+      ]
+    },
+    {
+      "k": "hy4-flash", "title": "腾讯 Hy4-Flash", "sub": "220B 混合专家，每次算 12B；一次只答一条请求", "arch": ["hunyuan"], "template": "none",
+      "builds": [
+        { "k": "sq-64", "model": "SQ-64", "title": "SQ-64", "by": "Strata 官方包", "gb": 62.0, "ramGB": 64, "fit": "给 64 GB 内存的电脑" },
+        { "k": "sq-96", "model": "SQ-96", "title": "SQ-96", "by": "Strata 官方包", "gb": 89.6, "ramGB": 96, "fit": "给 96 GB 内存的电脑" },
+        { "k": "sq-128", "model": "SQ-128", "title": "SQ-128", "by": "Strata 官方包", "gb": 113.7, "ramGB": 128, "fit": "给 128 GB 内存的电脑" }
+      ]
+    }
+  ]
+}

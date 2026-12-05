@@ -11,7 +11,7 @@ export const gbB = (bytes) => (Math.max(0, Number(bytes) || 0) / 1073741824);
 export const fmtGB = (g) => { const n = Number(g) || 0; return n >= 100 ? String(Math.round(n)) : n >= 10 ? n.toFixed(1).replace(/\.0$/, '') : n.toFixed(2).replace(/0$/, '').replace(/\.0$/, ''); };
 // 「N GB」写法：不到 0.1 GB 的写成 MB（几 MB 的识图模块、小模型别显示成 0 GB）
 export const sizeL = (g) => { const n = Number(g) || 0; return n > 0 && n < 0.1 ? `${Math.max(1, Math.round(n * 1000))} MB` : `${fmtGB(n)} GB`; };
-export const ctxL = (n) => { n = Number(n) || 0; return n > 0 && n < 1024 ? String(n) : Math.round(n / 1024) + 'k'; };   // 不到 1k 的小模型写原数
+export const ctxL = (n) => { n = Number(n) || 0; return n > 0 && n < 1024 ? String(n) : n >= 1048576 ? Math.round(n / 1048576) + 'M' : Math.round(n / 1024) + 'k'; };   // 不到 1k 的小模型写原数
 export const kfmt = (n) => { n = Number(n) || 0; return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n); };
 export const wan = (n) => {
   n = Number(n) || 0;

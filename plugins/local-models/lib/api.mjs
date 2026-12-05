@@ -9,8 +9,9 @@ import path from 'node:path';
 import { existsSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { LmError } from './supervisor.mjs';
 import { probe as probeEndpoint } from './engines/external.mjs';
-import { STRATA_VARIANTS, strataRecords } from './migrate.mjs';
-import { MODEL_ID_RE, AGENTS, TEMPLATES, EXTERNAL_ENGINES, checkImageLaunch, cleanThinking } from './registry.mjs';
+import { MODEL_ID_RE, AGENTS, TEMPLATES, EXTERNAL_ENGINES, checkImageLaunch, cleanThinking, isStrata2 } from './registry.mjs';
+import { strata2Estimate, fileInode } from './deploys.mjs';
+import { RELEASE_ENGINE_ID } from './migrate.mjs';
 import { writeSettings as writeImageSettings } from './engines/qwen-image.mjs';
 import { readMarker, MARKER } from './image-install.mjs';
 import { shardsOf } from './engines/llamacpp.mjs';
@@ -179,13 +180,22 @@ export function registerApi(ctx, deps) {
       deps.publish(); deps.refresh();
       return { removed: gone, deleted, filesKept: false };
     }
-    if (b.deleteFiles && m.kind === 'llamacpp') {
-      // 只删这个模型自己的文件：别的模型也在用的（同一个识图模块、草稿头）留着
-      const others = new Set(registry.models().flatMap((x) => Object.values(x.files || {})).map((f) => path.resolve(f).toLowerCase()));
-      const files = [...shardsOf(m.files.model || ''), m.files.mmproj, m.files.draft, m.files.dflash].filter(Boolean);
-      for (const f of files) {
+    if (b.deleteFiles && Array.isArray(m.deploys)) {
+      // 只删这个模型自己的文件（每一份部署的：llama.cpp 的分片、识图模块、草稿头，新版 Strata 补的分片与准备出来的文件）；
+      // 别的模型也在用的（同一个路径、或硬链接到同一个文件）留着；老版 Strata 的打包（E:\Strata-data）不动
+      const otherFiles = registry.records().filter((x) => x.id !== m.id).flatMap((x) => (x.deploys || [x]).flatMap((d) => [...Object.values(d.files || {}).flatMap((f) => shardsOf(f)), ...((d.strata?.files || []).map((f) => f.path))]));
+      const others = new Set(otherFiles.map((f) => path.resolve(f).toLowerCase()));
+      const otherInodes = new Set(otherFiles.map(fileInode).filter(Boolean));
+      const files = [];
+      for (const d of m.deploys) {
+        if (d.kind === 'llamacpp') files.push(...shardsOf(d.files?.model || ''), d.files?.mmproj, d.files?.draft, d.files?.dflash);
+        if (d.kind === 'strata' && isStrata2(d.strata)) files.push(...(d.strata.files || []).map((f) => f.path));
+      }
+      for (const f of [...new Set(files.filter(Boolean))]) {
         if (others.has(path.resolve(f).toLowerCase()) || !existsSync(f)) continue;
-        try { rmSync(f, { force: true }); deleted.push(f); } catch (e) { ctx.warn(`删文件出错：${f}：${e?.message || e}`); }
+        const ino = fileInode(f);
+        if (ino && otherInodes.has(ino)) continue;
+        try { rmSync(f, { force: true, recursive: true }); deleted.push(f); } catch (e) { ctx.warn(`删文件出错：${f}：${e?.message || e}`); }
       }
       if (deleted.length) ctx.log(`移除「${m.id}」并删了 ${deleted.length} 个文件`);
     }
@@ -229,6 +239,14 @@ export function registerApi(ctx, deps) {
       const g = await deps.gpu();
       if (g?.totalMiB) availMiB = Math.max(0, g.totalMiB - (g.usedMiB || 0) + (snap?.selfMiB || 0));
     } catch {}
+    // 新版 Strata：显存固定的几样 + 专家缓存吃满剩下的；内存是专家副本、n-gram 表、整段缓存。
+    // engine=strata-release：给「用 Strata 试一下」那张单子估（这个模型还没有新版的部署，按候选的家族估）
+    if (model && (url.searchParams.get('engine') === RELEASE_ENGINE_ID || isStrata2(model.strata))) {
+      const cand = !isStrata2(model.strata) ? deps.candidates?.get(model.id) : null;
+      const rec = cand?.plan?.strata ? { ...model, strata: cand.plan.strata, launch: { ...cand.launch } } : model;
+      const ramAvailGB = Math.round(((os.freemem() / 1e9) + (snap?.ramGB || 0)) * 10) / 10;
+      return strata2Estimate(rec, { ...(cand ? cand.launch : {}), ...(url.searchParams.get('launch') ? JSON.parse(url.searchParams.get('launch')) : {}) }, { availMiB, ramAvailGB });
+    }
     if (model?.kind === 'strata') return strataEstimate(model, launch, { availMiB, curRamGB: snap?.ramGB || 0 });
     const vram = deps.c2?.vram;
     if (!vram?.estimate) throw bad('显存估算还不可用', 503);
@@ -261,38 +279,6 @@ export function registerApi(ctx, deps) {
   // ── 引擎 ──
   route('GET', 'engines', async () => ({ engines: registry.engines(), current: registry.currentEngine(), ...(deps.latestEngine?.() ? { latest: deps.latestEngine() } : {}) }));
   route('POST', 'engines/llamacpp/select', async (req, res, url, b) => { registry.selectEngine(String(b.id || '')); deps.publish(); deps.refresh(); return { ok: true }; });
-
-  // ── Strata 打包 ──
-  route('GET', 'strata/packs', async () => {
-    const eng = registry.engines().find((e) => e.kind === 'strata');
-    if (!eng) return { items: [] };
-    const packsDir = path.join(eng.dataDir || path.resolve(eng.dir, '..', 'Strata-data'), 'packs');
-    const models = registry.models().filter((m) => m.kind === 'strata');
-    const items = [];
-    let names = [];
-    try { names = readdirSync(packsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch {}
-    for (const name of names) {
-      const p = path.join(packsDir, name);
-      const variants = STRATA_VARIANTS.filter((v) => v.files.some((f) => f.replace(/\//g, '\\').toLowerCase().includes(`\\packs\\${name.toLowerCase()}\\`)));
-      const added = models.some((m) => (m.strata?.required || []).some((f) => f.toLowerCase().includes(`\\packs\\${name.toLowerCase()}\\`)));
-      const miss = variants.flatMap((v) => v.files.map((f) => path.resolve(eng.dir, f.replace(/[\\/]+/g, path.sep))).filter((f) => !existsSync(f)));
-      items.push({ name, path: p, gb: gb(dirSize(p)), added, variant: variants[0]?.id || null, ...(variants.length ? { variants: variants.map((v) => v.id) } : {}), ...(miss.length || !variants.length ? { broken: miss.length ? `缺 ${miss.length} 个文件：${miss.slice(0, 2).join('、')}` : '认不出是哪个打包（不在已知的三个变体里）' } : {}) });
-    }
-    return { items };
-  });
-  route('POST', 'strata/register', async (req, res, url, b) => {
-    const eng = registry.engines().find((e) => e.kind === 'strata');
-    if (!eng) throw bad('没有登记 Strata 引擎', 404);
-    const v = STRATA_VARIANTS.find((x) => x.id === b.variant || x.model === b.variant);
-    if (!v) throw bad('不认识这个变体');
-    if (registry.model(v.model)) throw bad('已经登记过了', 409);
-    const like = registry.models().find((m) => m.kind === 'strata');
-    const rec = strataRecords(eng, like?.launch).find((r) => r.id === v.model);
-    rec.agents = [];
-    const model = registry.upsertModel(rec);
-    deps.publish(); deps.refresh();
-    return { model: await deps.view(model) };
-  });
 
   // ── 已在跑的服务 ──
   route('POST', 'endpoints/probe', async (req, res, url, b) => probeEndpoint(String(b.url || ''), b.key ? String(b.key) : ''));

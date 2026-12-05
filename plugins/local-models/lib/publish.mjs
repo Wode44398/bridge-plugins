@@ -24,14 +24,26 @@ export function effortValue(template, id) {
   return {};
 }
 
-/** 一条记录 → 发布的模型规格。 */
+// 第三轮（0.3.0）：名字按模型起，菜单里另带在用那份部署的引擎——「Qwen4 35B-A3B · Strata」；换了部署名字跟着换，id 不变。
+const ENGINE_SHORT = { llamacpp: 'llama.cpp', strata: 'Strata' };
+export const menuLabel = (rec) => (ENGINE_SHORT[rec?.kind] ? `${rec.label} · ${ENGINE_SHORT[rec.kind]}` : rec?.label || '');
+function visionFile(rec) {
+  if (rec.kind === 'external') return true;
+  if (rec.kind === 'strata') {
+    if (rec.strata?.family || rec.strata?.model) return (rec.strata.files || []).some((f) => /识图|mmproj|vision/i.test(`${f.role} ${f.path}`));
+    return !!rec.strata?.mmproj;
+  }
+  return !!rec.files?.mmproj;
+}
+
+/** 一条记录（拍平成在用的那份部署）→ 发布的模型规格。 */
 export function modelSpec(rec, { loaded } = {}) {
   const t = rec.thinking || { template: 'none', efforts: [], def: '' };
   const ctx = rec.launch?.ctx || rec.meta?.ctxTrain || 32768;
-  const hasVisionFile = rec.kind === 'strata' ? !!rec.strata?.mmproj : rec.kind === 'external' ? true : !!rec.files?.mmproj;
+  const hasVisionFile = visionFile(rec);
   const spec = {
     id: rec.id,
-    label: rec.label,
+    label: menuLabel(rec),
     agents: [...(rec.agents || [])],
     contextWindow: ctx,
     maxOutput: Math.min(rec.maxOut || 32768, ctx),

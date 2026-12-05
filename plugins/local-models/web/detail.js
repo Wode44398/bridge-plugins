@@ -6,10 +6,11 @@ import {
   S, H, api, root, model, engine, llamas, call, AG, agName, agList, agImg, logoOf, logoCls, stateOf, loadSecOf, sizeGB, kindName, isImage, genText, OFFLOAD_NAME,
   seg, placeThumbs, setSeg, sw, toast, confirmBox, push, pop, topPage,
 } from './core.js';
+import * as Deploy from './deploy.js';
 
 let D = null; // 草稿：{ id, launch, def, samp }
 const detailPg = () => { const p = topPage(); return p && p.dataset.key.startsWith('model:') ? p : null; };
-const numKeys = new Set(['ctx', 'specN', 'ngl', 'parallel', 'vaeTileSize', 'cpuThreads']);
+const numKeys = new Set(['ctx', 'specN', 'ngl', 'parallel', 'vaeTileSize', 'cpuThreads', 'mtp']);
 
 export function openModel(id) {
   const m = model(id);
@@ -24,7 +25,10 @@ H.openModel = openModel;
 // tpl：只有已在跑的服务能改思考写法（探测时按型号名猜的，猜错了在这里改）
 const draftOf = (m) => ({ id: m.id, launch: { ...(m.launch || {}) }, def: m.thinking?.def || '', samp: { ...(m.sampling || {}) }, tpl: m.kind === 'external' ? m.thinking?.template || 'none' : null });
 // 不在编辑中、但会被后端改掉的那几块（文件、验收、测速、去向、引擎）的签名：变了就重画那几块
-const sigOf = (m) => JSON.stringify([m.files, m.missing, m.fileList, m.meta?.accepted, m.meta?.bench, m.meta?.template, m.engine, m.userTuned, m.meta?.source?.remoteChanged]);
+const sigOf = (m) => JSON.stringify([m.files, m.missing, m.fileList, m.meta?.accepted, m.meta?.bench, m.meta?.template, m.engine, m.userTuned, m.meta?.source?.remoteChanged,
+  (m.deploys || []).map((d) => [d.id, d.active, d.engine, d.spd, d.fileList?.map((f) => f.gone)]), m.tryOn?.status, m.tryOn?.engine]);
+// 几份部署时，「启动参数 / 文件 / 测速 / 验收」标题后面写是哪一份
+const depTag = (m) => (m.deploys?.length > 1 ? `<span class="n dep-n">${esc(m.engineLabel || '')}</span>` : '');
 
 export function onPop(pg) {
   if (pg.dataset.key.startsWith('model:')) { D = null; setDirty(null); }
@@ -65,6 +69,7 @@ function imageParamsHTML() {
 function paramsHTML(m) {
   const L = D.launch;
   if (isImage(m)) return imageParamsHTML();
+  if (Deploy.isS2(m)) return Deploy.s2Fields(L, m);
   if (m.kind === 'llamacpp') {
     const specs = [{ v: 'off', l: t('关') }];
     if (m.files?.draft || m.meta?.mtpBuiltin || L.spec === 'mtp') specs.push({ v: 'mtp', l: t('MTP 头') });
@@ -142,7 +147,14 @@ function fileEntries(m) {
     const miss = (p) => (m.missing || []).some((x) => x === p || basename(x) === basename(p));
     return [{ role: t('权重'), path: h + sep + 'model', gb: sizeGB(m) || null }, { role: t('Python 环境'), path: h + sep + 'venv', gb: null }].map((f) => ({ ...f, miss: miss(f.path) }));
   }
-  if (Array.isArray(m.fileList)) return m.fileList.map((f) => ({ role: t(f.role), path: f.path, gb: f.bytes ? f.bytes / 1073741824 : f.gb, miss: !!f.missing, ...(f.note ? { note: t(f.note) } : {}) }));
+  if (Array.isArray(m.fileList)) {
+    // 几份部署共用同一个文件（同一个路径或硬链接，后端标在 sharedWith）的，写「和 X 那份共用」；Strata 准备的文件清掉了的，写下次加载重新准备
+    return m.fileList.map((f) => {
+      const sh = f.sharedWith || [];
+      const note = f.gone ? t('清掉了，下次加载重新准备') : [f.note ? t(f.note) : '', sh?.length ? t('和 {e} 那份共用', { e: sh.join('、') }) : ''].filter(Boolean).join(' · ');
+      return { role: t(f.role), path: f.path, gb: f.gone ? null : f.bytes ? f.bytes / 1073741824 : f.gb, miss: !!f.missing, gone: !!f.gone, ...(note ? { note } : {}) };
+    });
+  }
   const miss = (p) => (m.missing || []).some((x) => x === p || basename(x) === basename(p));
   const out = [];
   const roles = [['model', '权重'], ['mmproj', '识图模块'], ['draft', 'MTP 头'], ['dflash', '草稿模型']];
@@ -167,7 +179,7 @@ function filesHTML(m) {
   const rows = fs.map((f) => {
     const nm = dir && f.path.startsWith(dir) ? f.path.slice(dir.length) : f.path;
     const sz = f.miss ? t('缺') : [f.note || '', f.gb ? (f.gb < 0.1 ? `${Math.max(1, Math.round(f.gb * 1024))} MB` : `${fmtGB(f.gb)} GB`) : ''].filter(Boolean).join(' · ');
-    return `<div class="frow${f.miss ? ' miss' : ''}"><span class="r">${esc(f.role)}</span><span class="nm mono" title="${esc(f.path)}">${esc(nm)}</span><span class="sz">${esc(sz)}</span>${f.miss ? icon('warn', 'ck') : icon('okc', 'ck')}</div>`;
+    return `<div class="frow${f.miss ? ' miss' : ''}${f.gone ? ' gone' : ''}"><span class="r">${esc(f.role)}</span><span class="nm mono" title="${esc(f.path)}">${esc(nm)}</span><span class="sz">${esc(sz)}</span>${f.miss ? icon('warn', 'ck') : f.gone ? '<span class="ck"></span>' : icon('okc', 'ck')}</div>`;
   }).join('');
   const src = m.meta?.source;
   const notes = [];
@@ -176,14 +188,14 @@ function filesHTML(m) {
   const rn = src?.remoteNote || {};
   if (src?.remoteChanged) notes.push(`<div class="fpath warn">${esc(t('作者{d}重新上传了 {hub} 上的文件{tpl}。要换新版，到 添加模型 › 下载 里重下 {r}；本机这份照样能用。', { d: rn.day ? ` ${rn.day} ` : '', hub: src.hub === 'huggingface' ? 'Hugging Face' : 'ModelScope', tpl: rn.tpl ? `（${rn.tpl}）` : '', r: src.repo || '' }))}</div>`);
   else if (src?.repo) notes.push(`<div class="fpath">${t('来源')} <span class="mono">${esc(src.repo)}</span>${src.official ? ` · ${t('官方量化')}` : src.official === false ? ` · ${t('社区量化')}` : ''}${src.checkedAt ? ` · ${t('{t} 对过远端', { t: hm(src.checkedAt) })}` : ''}</div>`);
-  return `<div class="sec-h"><h2>${t('文件')}</h2><span class="aside mono" title="${esc(dir)}">${esc(dir)}</span></div>
+  return `<div class="sec-h"><h2>${t('文件')}</h2>${depTag(m)}<span class="aside mono" title="${esc(dir)}">${esc(dir)}</span></div>
     <div class="card">${rows || `<div class="fpath">${t('没有登记文件')}</div>`}${notes.join('')}</div>`;
 }
 // ttft 是毫秒（后端测速、请求记录都按毫秒记）
-const benchHTML = (b) => `<div class="bench"><span>${t('首字')} <b>${t('{n} 秒', { n: (Number(b.ttft) / 1000).toFixed(2) })}</b></span><span>${t('读入')} <b>${Math.round(b.prefill).toLocaleString(lang() === 'en' ? 'en' : 'zh-CN')}</b> tok/s</span><span>${t('生成')} <b>${Math.round(b.decode)}</b> tok/s</span></div>`;
+const benchHTML = (b) => `<div class="bench">${b.ttft != null ? `<span>${t('首字')} <b>${t('{n} 秒', { n: (Number(b.ttft) / 1000).toFixed(2) })}</b></span>` : ''}<span>${t('读入')} <b>${Math.round(b.prefill).toLocaleString(lang() === 'en' ? 'en' : 'zh-CN')}</b> tok/s</span><span>${t('生成')} <b>${Math.round(b.decode)}</b> tok/s</span></div>`;
 function benchSec(m) {
   const b = m.meta?.bench;
-  return `<div class="sec-h"><h2>${t('测速')}</h2></div>
+  return `<div class="sec-h"><h2>${t('测速')}</h2>${depTag(m)}</div>
     <div class="card"><div class="row"><div class="row-tx"><div class="row-t">${t('跑一句固定的提示，量首字、读入和生成速度')}</div><div class="row-s" data-v="bench">${b ? t('上次 {t}', { t: hm(b.at) }) : t('还没测过')}</div></div><button type="button" class="btn sm" data-act="bench" data-id="${esc(m.id)}">${I.bolt}${t('跑一次')}</button></div>
     <div data-v="benchr" class="bench-wrap">${b ? benchHTML(b) : ''}</div></div>`;
 }
@@ -199,7 +211,7 @@ function acceptSec(m) {
   else s = (a.pass ? t('{t} · 全部通过', { t: hm(a.at) }) : t('{t} · 没过 {n} 项', { t: hm(a.at), n: failed }));
   // accept 事件每题先来一条 state:'running'（还没结果），再来一条带 pass 的
   const rows = res.map((r) => r.state === 'running' ? `<div class="acc-r"><span class="qs-spin ck"></span><span class="acc-t">${esc(r.title || r.id)}</span><span class="acc-ms"></span></div>` : `<div class="acc-r${r.pass ? '' : ' bad'}">${r.pass ? icon('okc', 'ck') : icon('warn', 'ck')}<span class="acc-t">${esc(r.title || r.id)}${!r.pass && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="acc-ms">${r.ms != null ? t('{n} 秒', { n: (r.ms / 1000).toFixed(1) }) : ''}</span></div>`).join('');
-  return `<div class="sec-h"><h2>${t('验收')}</h2>${a && !run?.running ? `<span class="aside">${a.pass ? `<span class="badge ok">${t('已验收')}</span>` : `<span class="badge warn">${t('没过')}</span>`}</span>` : ''}</div>
+  return `<div class="sec-h"><h2>${t('验收')}</h2>${depTag(m)}${a && !run?.running ? `<span class="aside">${a.pass ? `<span class="badge ok">${t('已验收')}</span>` : `<span class="badge warn">${t('没过')}</span>`}</span>` : ''}</div>
     <div class="card"><div class="row"><div class="row-tx"><div class="row-t">${t('经路由跑一小套固定题：调一次工具、思考开 / 关、长文找暗号、一段中文')}</div><div class="row-s ${a && !a.pass && !run?.running ? 'warn' : ''}">${s}</div></div>
       <button type="button" class="btn sm${run?.running ? ' busy' : ''}" data-act="accept" data-id="${esc(m.id)}"${run?.running ? ' disabled' : ''}>${I.sync}${a ? t('再跑一次') : t('跑一次')}</button></div>
       ${rows ? `<div class="acc-list">${rows}</div>` : ''}
@@ -251,21 +263,24 @@ function modelHTML(m) {
       <div class="dh-act" data-v="dha"></div>
     </div>
 
+    ${m.deploys?.length ? `<section class="sec" data-v="deploys">${Deploy.deploySec(m)}</section>` : ''}
+
     <section class="sec"><div class="sec-h"><h2>${t('给谁用')}</h2></div>
       <div class="dests" data-v="dests">${AG.map((a) => { const on = (m.agents || []).includes(a); return `<button type="button" class="dest${on ? ' on' : ''}" data-dd="${a}" role="checkbox" aria-checked="${on}"><span class="cb${on ? ' on' : ''}">${I.check}</span><span class="ag" style="--s:18px">${agImg(a)}</span><span class="dn">${agName(a)}</span></button>`; }).join('')}</div>
-      <p class="sec-foot">${t('勾上就出现在那个 agent 的型号菜单里，马上生效。Codex 只认 Responses 接口，bridge 的模型网关替它翻译。')}</p>
+      <p class="sec-foot">${m.deploys?.length ? t('勾上就出现在那个 agent 的型号菜单里，名字是「{n}」；换了部署名字跟着换，老会话照样按 {id} 找到它。', { n: esc(`${m.label} · ${Deploy.engShort(m)}`), id: `<span class="mono">${esc(m.id)}</span>` }) : t('勾上就出现在那个 agent 的型号菜单里，马上生效。')}${t('Codex 只认 Responses 接口，bridge 的模型网关替它翻译。')}</p>
     </section>
 
-    <section class="sec"><div class="sec-h"><h2>${m.kind === 'external' || m.kind === 'command' ? t('怎么连') : t('启动参数')}</h2><span class="aside" data-v="dirtyaside"></span></div>
+    <section class="sec"><div class="sec-h"><h2>${m.kind === 'external' || m.kind === 'command' ? t('怎么连') : t('启动参数')}</h2>${m.kind === 'external' || m.kind === 'command' ? '' : depTag(m)}<span class="aside" data-v="dirtyaside"></span></div>
       ${m.kind === 'external' || m.kind === 'command' ? paramsHTML(m) : `<div class="card">${paramsHTML(m)}</div>`}
-      ${m.kind === 'strata' ? `<p class="sec-foot">${t('MTP 投机解码是 Strata 常驻服务的必需项，始终开启。启动经 {s}，参数以 STRATA_* 环境变量交给它。', { s: `<span class="mono">${esc(e?.startScript || 'start-strata.bat')}</span>` })}</p>` : ''}
+      ${Deploy.isS2(m) ? `<p class="sec-foot">${t('插件用 {c} 起这份；参数存在这份部署自己的启动配置里，改了重新加载生效。', { c: '<span class="mono">strata launch</span>' })}</p>`
+        : m.kind === 'strata' ? `<p class="sec-foot">${t('旧版：MTP 投机解码是常驻服务的必需项，始终开启。启动经 {s}，参数以 STRATA_* 环境变量交给它。', { s: `<span class="mono">${esc(e?.startScript || 'start-strata.bat')}</span>` })}</p>` : ''}
       ${m.kind === 'external' ? `<p class="sec-foot">${t('插件不管它的进程，只探活、列模型、转发请求；不占显卡槽。')}</p>` : ''}
       ${tunedNote ? `<p class="sec-foot">${tunedNote}</p>` : ''}
     </section>
 
     <section class="sec"><div class="sec-h"><h2>${t('思考')}</h2><span class="aside">${esc(t(TPL_NAME[th.template] || TPL_NAME.none))}</span></div>
       <div class="card">
-        <div data-v="tpl">${templateRow(m)}</div>
+        ${Deploy.isS2(m) ? `<div class="field"><span class="k">${t('模板')}</span><div class="v">${t('模板由 Strata 自己处理，插件不拿它和官方模板对照；档位另外写在请求顶层的 reasoning_effort。')}</div></div>` : `<div data-v="tpl">${templateRow(m)}</div>`}
         ${m.kind === 'external' ? `<div class="field"><span class="k">${t('写法')}</span><div class="v">${seg('tpl', [{ v: 'qwen4', l: 'Qwen4' }, { v: 'qwen38', l: 'Qwen3.8' }, { v: 'enable_thinking', l: t('只有开关') }, { v: 'reasoning_effort', l: 'reasoning_effort' }, { v: 'none', l: t('没有') }], D.tpl)}</div>${fieldHint(t('接入时按型号名猜的；猜错了在这里改。'))}</div>` : ''}
         <div class="field"><span class="k">${t('怎么写进请求')}</span><div class="v" style="display:block" data-v="thinktbl">${thinkTable(D.tpl ? { ...m, thinking: { ...(m.thinking || {}), template: D.tpl } } : m)}</div></div>
         ${th.template && th.template !== 'none' ? `<div class="field"><span class="k">${t('默认档位')}</span><div class="v">${seg('def', effs.map((v) => ({ v, l: v === 'off' ? t('关') : v })), D.def)}</div>${fieldHint(t('agent 没指定档位时用这一档。'))}</div>` : ''}
@@ -293,7 +308,7 @@ function moreRows(m, e, ls) {
   return `
     <div class="row"><div class="row-tx"><div class="row-t">${t('对外的名字')}</div><div class="row-s">${isImage(m) ? t('Media Studio 的作品和任务按这个名字认它') : t('agent 和老会话按这个名字找它')}${m.aliases?.length ? t('；旧名字 {list} 也认', { list: `<span class="mono">${esc(m.aliases.join(lang() === 'en' ? ', ' : '、'))}</span>` }) : ''}</div></div><span class="row-v mono">${esc(m.id)}</span></div>
     ${isL && ls.length > 1 ? `<div class="row wrapv"><div class="row-tx"><div class="row-t">${t('引擎版本')}</div><div class="row-s">${t('换版本下次加载生效')}</div></div>${seg('engine', ls.map((x) => ({ v: x.id, l: x.version })), m.engine)}</div>`
-    : m.kind === 'strata' ? `<div class="row"><div class="row-tx"><div class="row-t">${t('引擎')}</div><div class="row-s">${t('Strata · 打包 {p}', { p: `<span class="mono">${esc(m.strata?.variant || '')}</span>` })}</div></div><span class="row-v">${t('端口 {p}', { p: e?.port || 8081 })}</span></div>` : ''}
+    : m.kind === 'strata' ? `<div class="row"><div class="row-tx"><div class="row-t">${t('引擎')}</div><div class="row-s">${esc(m.engineLabel || 'Strata')}${m.strata?.variant ? ` · ${t('配置 {p}', { p: `<span class="mono">${esc(m.strata.config || m.strata.variant)}</span>` })}` : m.strata?.model ? ` · <span class="mono">--family ${esc(m.strata.family)} --model ${esc(m.strata.model)}</span>` : ''}</div></div><span class="row-v">${t('端口 {p}', { p: e?.port || 8081 })}</span></div>` : ''}
     <div class="row"><div class="row-tx"><div class="row-t">${t('移除这个模型')}</div><div class="row-s">${isImage(m) ? t('Media Studio 就用不上它了；可以只取消登记、文件留着') : t('各个 agent 的菜单里去掉它；可以只取消登记、文件留着')}</div></div><button type="button" class="btn sm danger" data-act="remove" data-id="${esc(m.id)}">${I.trash}${t('移除…')}</button></div>`;
 }
 
@@ -305,7 +320,7 @@ function refreshHead() {
   if (!m) return;
   const st = stateOf(m);
   const e = engine(m.engine);
-  $('[data-v="dhs"]', pg).innerHTML = `<span class="mstate ${st.cls}">${st.html}</span><span class="sep">·</span>${m.kind === 'llamacpp' ? `llama.cpp ${esc(e?.version || '')}` : esc(kindName(m.kind))}<span class="sep">·</span><span class="mono">${esc(m.id)}</span>`;
+  $('[data-v="dhs"]', pg).innerHTML = `<span class="mstate ${st.cls}">${st.html}</span><span class="sep">·</span>${m.engineLabel ? `${esc(m.engineLabel)}${m.build ? ` · ${esc(m.build)}` : ''}` : m.kind === 'llamacpp' ? `llama.cpp ${esc(e?.version || '')}` : esc(kindName(m.kind))}<span class="sep">·</span><span class="mono">${esc(m.id)}</span>`;
   let act = '';
   if (m.kind !== 'external') {
     if (st.k === 'on' || st.k === 'spill') act = `<button type="button" class="btn sm" data-act="unload">${I.stop}${t('卸载')}</button>`;
@@ -337,11 +352,14 @@ export function refresh() {
     const a = $('[data-v="acceptsec"]', pg); if (a) a.innerHTML = acceptSec(m);
     const tp = $('[data-v="tpl"]', pg); if (tp) tp.innerHTML = templateRow(m);
     const mo = $('[data-v="more"]', pg); if (mo) { mo.innerHTML = moreRows(m, engine(m.engine), llamas()); placeThumbs(mo, false); }
+    const dp = $('[data-v="deploys"]', pg); if (dp) dp.innerHTML = Deploy.deploySec(m);
     // 没在改参数时，把后端的新参数（比如自动调过上下文）同步进来
     if (!dirtyCount(m).n) revertDetail(true);
   }
 }
 H.refreshDetail = refresh;
+// 换了部署：整页按新的那份重画（参数、文件、测速都跟着换）
+H.rerenderDetail = () => { if (detailPg() && D) revertDetail(true); };
 
 // ═══ 显存估算（estimate 接口；改一下参数就重算，晚到的旧结果丢掉）═══
 let estSeq = 0, estT = 0;
@@ -360,6 +378,7 @@ function estimate() {
 }
 // 详情页和添加流程共用
 export function paintEst(box, r, L) {
+  if (r.strata2) { delete box.dataset.built; Deploy.paintS2(box, r); return; }
   const g = S.st.gpu;
   if (r.ram) {
     const R = r.ram;
@@ -498,6 +517,12 @@ function onParam(name, v) {
   if (name === 'vaeTiling') {
     const tsg = $('[data-sg="vaeTileSize"]', pg);
     if (tsg) { $$('button', tsg).forEach((b) => { b.disabled = !v; }); const th = $('.hint', tsg.closest('.field')); if (th) th.textContent = v ? t('块小更省显存，块大拼接少、峰值高。') : t('开了 VAE 分块才用得上。'); }
+  }
+  if (Deploy.isS2(m)) {
+    for (const k of ['ctx', 'kv', 'mtp', 'parallel']) { const hh = $(`[data-h="${k}"]`, pg); if (hh) hh.textContent = Deploy.s2Hint(k, D.launch, m); }
+    if (name !== 'def' && name !== 'tpl') estimate();
+    setDirty(m);
+    return;
   }
   const f = $(`[data-sg="${name}"]`, pg)?.closest('.field');
   const h = f && $('.hint', f);

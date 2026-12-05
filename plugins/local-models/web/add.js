@@ -1,4 +1,4 @@
-// 添加模型：五个来源（下载 / 本机文件 / Strata 打包 / 已在跑的服务 / 图像模型）。
+// 添加模型：五个来源（下载 / 本机文件 / Strata 清单 / 已在跑的服务 / 图像模型）。
 // 图像模型：列出 Qwen Image 2.1，装好的「登记」、没装的「安装」（Windows）或照着做的说明（别的系统）；安装进度与日志尾巴照下载的样子画。
 // 下载流程：搜 → 挑量化和配件 → 下载（关窗转后台）→ 识别 → 起名、参数、去向 → 保存或保存并加载试试。
 import { t, lang } from './i18n.js';
@@ -6,6 +6,7 @@ import { $, $$, esc, I, chev, gb, sum, ctxL, fmtGB, sizeL, basename, dur } from 
 import { LOGOS } from './logos.js';
 import { S, H, api, root, model, llamas, curLlama, call, AG, agName, agList, agImg, logoKey, logoOf, logoCls, isImage, seg, placeThumbs, setSeg, toast } from './core.js';
 import { paintEst } from './detail.js';
+import { catalogHTML } from './strata.js';
 
 let A = null;
 const bg = new Map();   // 转到后台的下载：下载 id → { label, modelId, quant, acc, repo }
@@ -14,7 +15,7 @@ export const isOpen = () => !!A;
 const SRC = () => [
   { k: 'hub', b: t('下载'), s: 'ModelScope / Hugging Face', ico: `${LOGOS['modelscope-color']}${LOGOS['huggingface-color']}` },
   { k: 'local', b: t('本机文件'), s: t('电脑上已有的 .gguf'), ico: I.folder },
-  ...((S.st.engines || []).some((e) => e.kind === 'strata') ? [{ k: 'strata', b: t('Strata 打包'), s: t('Strata-data 里装好的'), ico: I.cube }] : []),
+  ...((S.st.engines || []).some((e) => e.kind === 'strata') ? [{ k: 'strata', b: 'Strata', s: t('它清单里的模型'), ico: I.cube }] : []),
   { k: 'ep', b: t('已在跑的服务'), s: t('Ollama、vLLM、局域网'), ico: I.server },
   { k: 'image', b: t('图像模型'), s: t('给 Media Studio 出图'), ico: I.image },
 ];
@@ -53,6 +54,7 @@ export function openAdd(tab = 'hub', extra) {
   if (!S.rec) call('recommend').then((r) => { if (r) { S.rec = r; if (A?.step === 'pick' && A.tab === 'hub' && !A.results) render(); } });
 }
 H.openAdd = openAdd;
+H.closeAdd = () => closeAdd();
 export function closeAdd() {
   const b = $('.sheet-bg', root), sh = $('.sheet', root);
   if (!sh || !A) return;
@@ -68,7 +70,6 @@ export function closeAdd() {
 }
 export function refresh() {
   if (!A || A.step !== 'pick') return;
-  if (A.tab === 'strata') render();
   // 图像：登记状态变了才重画（别把正在填的目录冲掉）
   if (A.tab === 'image' && A.img && A.img !== 'loading' && A.imgKey !== imgKeyOf()) { A.imgKey = imgKeyOf(); render(); }
 }
@@ -76,7 +77,7 @@ export function refresh() {
 function loadTab() {
   if (A.tab === 'local' && !A.scan) { A.scan = 'loading'; call('local/scan').then((r) => { if (A) { A.scan = r || { dirs: [], items: [] }; render(); } }); }
   if (A.tab === 'image' && !A.img) loadImg();
-  if (A.tab === 'strata' && !A.packs) { A.packs = 'loading'; call('strata/packs').then((r) => { if (A) { A.packs = r?.items || []; render(); } }); }
+  if (A.tab === 'strata' && !A.sinfo) { A.sinfo = 'loading'; call('engines/strata').then((r) => { if (A) { A.sinfo = r || { catalog: [] }; render(); } }); }
 }
 
 // ═══ 画 ═══
@@ -192,12 +193,11 @@ function tabBody() {
       ${A.addDir ? `<div class="lab">${t('加一个要扫的目录')}</div><div class="srch"><input class="inp mono" data-in="newdir" placeholder="D:\\Models" value="${esc(A.newDir || '')}" spellcheck="false" aria-label="${esc(t('目录'))}"><button type="button" class="btn" data-act="adddirok"${A.newDir ? '' : ' disabled'}>${t('加上')}</button></div>` : ''}`;
   }
   if (A.tab === 'strata') {
-    const st = (S.st.engines || []).find((e) => e.kind === 'strata');
-    const ps = A.packs;
-    if (!ps || ps === 'loading') return `<div class="note">${t('正在找…')}</div>`;
-    return `<div class="lab">${t('在 {d} 里找到的打包', { d: esc(st?.dataDir || 'Strata-data') })}</div>
-      <div class="res">${ps.map((p) => `<div class="res-row static"><span class="logo sm mono">${I.cube}</span><span class="res-tx"><span class="res-n">${esc(p.name)}</span><span class="res-s${p.broken ? ' warn' : ''}">${p.broken ? esc(p.broken) : `<span class="mono">${esc(p.path)}</span> · ${fmtGB(p.gb)} GB`}</span></span>${p.added ? `<span class="badge">${t('已添加')}</span>` : p.broken ? `<span class="badge warn">${t('起不来')}</span>` : `<button type="button" class="btn sm" data-act="strataadd" data-v="${esc(p.variant || p.name)}">${t('登记')}</button>`}</div>`).join('') || `<div class="res-row static"><span class="res-tx"><span class="res-s">${t('一个也没找到')}</span></span></div>`}</div>
-      <div class="note" style="margin-top:10px">${t('装新的打包：在 Strata 目录运行它自己的安装脚本，装好后回到这里就会出现。插件不碰 Strata 自己的打包流程。')}</div>`;
+    // Strata 自己的清单：有这个模型的，装好挂到它下面成为一份新部署；没有的新建一个
+    const si = A.sinfo;
+    if (!si || si === 'loading') return `<div class="note">${t('正在读 Strata 的清单…')}</div>`;
+    return `<div class="lab">${t('Strata 能跑的模型')}</div><div class="res cats">${catalogHTML(si, { sheet: true })}</div>
+      <div class="note" style="margin-top:10px">${t('不在这张清单里的模型 Strata 不认，用「下载」或「本机文件」加给 llama.cpp。已经有的模型想换成 Strata 跑，到它的详情页「部署」里点「用 Strata 试一下」。')}</div>`;
   }
   if (A.tab === 'image') return imgBody();
   const presets = [['Ollama', 'http://127.0.0.1:11434/v1'], ['LM Studio', 'http://127.0.0.1:1234/v1'], ['vLLM', 'http://127.0.0.1:8000/v1'], ['SGLang', 'http://127.0.0.1:30000/v1']];
@@ -575,14 +575,6 @@ export async function onClick(e) {
     case 'imgreg': imgRegister(act); return true;
     case 'imgcancel': { const r = await call('image/install/cancel', {}); if (r && A) { A.img = { ...(A.img || {}), state: 'cancelled' }; render(); } return true; }
     case 'imgopen': { const m = imgReg(); closeAdd(); if (m) setTimeout(() => H.openModel(m.id), 200); return true; }
-    case 'strataadd': {
-      act.classList.add('busy'); act.disabled = true;
-      const r = await call('strata/register', { variant: act.dataset.v });
-      if (!A) return true;
-      if (r?.model) { if (!model(r.model.id)) S.st.models.push(r.model); A.packs = null; loadTab(); H.refresh(); toast(t('已添加 {name}', { name: r.model.label })); }
-      else { act.classList.remove('busy'); act.disabled = false; }
-      return true;
-    }
     default: return true;   // 浮层里的点击不往下漏
   }
 }

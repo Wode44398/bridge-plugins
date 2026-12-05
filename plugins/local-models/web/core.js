@@ -113,9 +113,11 @@ export function genText(g) {
   return bits.join(' · ');
 }
 
+export const runName = (m, cur) => (m ? `${m.label}${cur?.depLabel ? ` · ${cur.depLabel.split(' ')[0]}` : m.engineLabel ? ` · ${m.engineLabel.split(' ')[0]}` : ''}` : '');
 export function metaOf(m) {
   const L = m.launch || {};
-  const bits = [kindName(m.kind)];
+  // 第一项是在用那份部署的引擎（带版本）：「Strata 0.2.28」「llama.cpp b12977」
+  const bits = [m.engineLabel || kindName(m.kind)];
   if (m.kind === 'external') {
     if (m.external?.remote) bits.push(m.external.remote);
     if (m.external?.baseUrl) bits.push(m.external.baseUrl.replace(/^https?:\/\//, ''));
@@ -130,9 +132,9 @@ export function metaOf(m) {
     if (sizeGB(m)) bits.push(sizeL(sizeGB(m)));
     if (L.ctx) bits.push(ctxL(L.ctx));
     if (L.vision) bits.push(t('识图'));
-    if (L.spec === 'mtp') bits.push('MTP');
+    if (L.spec === 'mtp' || Number(L.mtp) > 0) bits.push('MTP');
     if (L.spec === 'dflash') bits.push('DFlash 2');
-    if (m.kind === 'strata' && m.meta?.ramGB) bits.push(t('专家常驻内存 {n} GB', { n: m.meta.ramGB }));
+    if (m.kind === 'strata' && m.engine === 'strata' && m.meta?.ramGB) bits.push(t('专家常驻内存 {n} GB', { n: m.meta.ramGB }));
   }
   return bits.map(esc).join('<span class="sep">·</span>');
 }
