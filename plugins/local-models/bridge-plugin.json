@@ -1,7 +1,7 @@
 {
   "id": "local-models",
   "name": "本机模型",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "在服务器电脑的显卡上跑开源模型（llama.cpp、Strata，或已经在跑的 Ollama / LM Studio 这类服务），给 Claude、dimensio、Codex 用；Media Studio 的本机图像模型（Qwen Image 2.1）也归它管，和文本模型轮流用显卡。同一时间一张卡只跑一个模型：谁要用就自动加载，换模型时等手上的请求做完再换，没人用一段时间自动卸载。只对服务器主机开放。",
   "author": "claude-bridge",
   "homepage": "https://github.com/Wode44398/bridge-plugins",
