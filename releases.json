@@ -1,5 +1,5 @@
 {
-  "seq": 5,
+  "seq": 6,
   "plugins": {
     "hello-world": [
       {
@@ -117,6 +117,19 @@
         "size": 541810,
         "date": "2026-12-05",
         "notes": "「引擎 › llama.cpp」的版本列表不再被长备注挤乱：右边只写来历，CUDA 包带上版本号（如 CUDA 13.5），装的时候退过档另起一行说明。装 llama.cpp 更稳：刚试运行完的目录被系统或杀毒软件短暂占着时，等一会儿再挪到位，不会再因此退到次一档的包；装好后清掉下载缓存。装好最新版后不再提示「GitHub 上有新版」。"
+      },
+      {
+        "version": "0.2.2",
+        "engines": {
+          "bridge": ">=9.80",
+          "pluginApi": 3
+        },
+        "restart": false,
+        "url": "https://github.com/Wode44398/bridge-plugins/releases/download/local-models-v0.2.2/local-models-0.2.2.zip",
+        "sha256": "c6558340e215e54aaa841cd562f9774bfbcec2a0183125dd3786a31b4be1e0fa",
+        "size": 554883,
+        "date": "2026-12-05",
+        "notes": "支持 Qwen4（35B-A3B）：思考档位按它的模板写（只收 xhigh / high / low / off，默认 high，发来 medium 按 high），关思考时采样换成官方「不思考」那组；MTP 层就在模型文件里，投机解码不用另下草稿；约 11.5 GB 的 n-gram 表留在内存，显存估算和「放不放得下」都把它扣掉，32 GB 卡上 4 位版不再显示放不下。推荐清单 32 GB 档加了 Qwen4 35B-A3B（UD-Q4_K_M）。需要 llama.cpp b12972 以上。显卡卡片不再误报：Windows 下常年有的两三百 MB 共享占用不再算成「借了系统内存、速度减半」；「别的程序」不再被某个进程报出的离谱读数撑到二十几 GB。"
       }
     ]
   }
