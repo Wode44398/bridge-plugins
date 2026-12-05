@@ -66,7 +66,17 @@ export function postUpstream(url, { headers, body, signal }) {
     const req = mod.request(u, { method: 'POST', headers: { ...headers, 'content-length': Buffer.byteLength(body) } }, (res) => resolve({ status: res.statusCode || 0, headers: res.headers, res }));
     req.on('error', reject);
     const onAbort = () => { req.destroy(Object.assign(new Error('已中止'), { name: 'AbortError' })); };
-    if (signal) { if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else {
+        signal.addEventListener('abort', onAbort, { once: true });
+        // 请求一了结（回包读完 / 出错 / 被中止都会发 close）就摘掉监听。调用方给的是 AbortSignal.any 组合出来的信号：
+        // Node 会把挂着 abort 监听的组合信号放进内部的强引用集合，直到它真的触发才放；正常跑完的请求永远不触发，
+        // 不摘的话 onAbort → req → 回包 → chat() 整个作用域连同进出两份请求体（长上下文每份几十 MB）都钉死在内存里。
+        // 12-05 正式服就是这样被 Claude 走本机模型跑 50 万 token 的长对话撑爆堆、OOM 崩掉的。
+        req.once('close', () => signal.removeEventListener('abort', onAbort));
+      }
+    }
     req.end(body);
   });
 }
