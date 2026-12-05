@@ -94,9 +94,10 @@ svg { display: block; flex: none; }
 .lm-head-tx { flex: 1; min-width: 0; }
 .lm-title { margin: 0; font-family: var(--serif); font-size: 31px; line-height: 38px; font-weight: 500; letter-spacing: -.015em; }
 /* 嵌在 bridge 设置里（embed）或分页里（panel）：外壳已经画了「本机模型」这个标题，页面不再画第二遍，只留一句说明和「添加模型」 */
-:root:is([data-mode="embed"], [data-mode="panel"]) .lm-title { display: none; }
-:root:is([data-mode="embed"], [data-mode="panel"]) .lm-head { align-items: center; margin-top: 0; }
-:root:is([data-mode="embed"], [data-mode="panel"]) .lm-sub { margin-top: 0; }
+/* 手机 App 的独立页（原生画了「‹ 本机模型」那条栏）也一样：html 上带 hostbar */
+:root.hostbar .lm-title { display: none; }
+:root.hostbar .lm-head { align-items: center; margin-top: 0; }
+:root.hostbar .lm-sub { margin-top: 0; }
 .lm-sub { margin: 6px 0 0; color: var(--ink2); font-size: 14.5px; }
 .lm-back { display: inline-flex; align-items: center; gap: 4px; height: 30px; margin: -4px 0 14px -8px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--ink2); font-size: 14px; }
 .lm-back svg { width: 18px; height: 18px; }
@@ -685,6 +686,9 @@ svg { display: block; flex: none; }
 .ag-api { display: grid; place-items: center; width: var(--s, 16px); height: var(--s, 16px); color: var(--ink2); }
 .ag-api svg { width: 100%; height: 100%; }
 .ph-nav.noback button { visibility: hidden; }
+/* 宿主有标题栏时主页那层不出顶栏，顶上也不用给它留 54px */
+.ph-nav.hide { display: none; }
+:root.hostbar .lm.narrow .pg[data-key="home"] .pg-in { padding-top: calc(var(--sat) + 16px); }
 .mname { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .mname-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mflag { flex: none; color: var(--warn); font-size: 12px; font-weight: 500; }

@@ -272,8 +272,10 @@ export async function apply(ctx) {
     };
   }
   // 页面显示的「借了系统内存」：按 autotune 的基线口径算（C2 不在就按 650 MiB 基线 + 300 MiB 余量）
+  // Strata 不算：它的专家权重本来就常驻系统内存（约 50 GB 锁页内存，WDDM 记成显卡共享占用），那是设计如此、不是溢出
   const spillOf = (cur) => {
     const m = registry.model(cur.id);
+    if ((m?.kind || cur.kind) === 'strata') return 0;
     if (c2.autotune?.spillOf) return c2.autotune.spillOf(m, cur.sharedMiB);
     const base = m?.meta?.autotune?.baseSharedMiB ?? 650;
     return cur.sharedMiB > base + 300 ? Math.round(cur.sharedMiB - base) : 0;

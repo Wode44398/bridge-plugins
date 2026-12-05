@@ -16,6 +16,7 @@ export const S = {
   accept: {},            // 验收进度：模型 id → { results:[], running }
   qsHidden: false,       // 「帮我装好」装完后收起
   mode: 'embed',
+  hostBar: false,        // 宿主已经画了标题栏（嵌在设置里，或手机 App 的原生独立页）：主页那层不再画自己的顶栏和大标题
 };
 export const H = {};       // 渲染钩子：renderHome / refresh / openModel / openAdd / openEngine / openDoctor …
 export let api = null;     // bridge（真 SDK 或 mock）
@@ -346,5 +347,7 @@ export function navSync(pg = topPage()) {
   const live = $$('.pg', pagesEl).filter((p) => !p.classList.contains('out-right')).length;
   // 主页那一层：独立打开（手机 App）时返回键交给 bridge；嵌在设置里时不出返回键
   nav.classList.toggle('noback', live <= 1 && S.mode !== 'standalone');
+  // 宿主有标题栏时主页那层整条不出（否则手机 App 里原生栏下面又叠一条「‹ 本机模型」）；推进二级页才出返回栏
+  nav.classList.toggle('hide', live <= 1 && S.hostBar);
   $('b', nav).textContent = k === 'home' ? t('本机模型') : k.startsWith('model:') ? model(k.slice(6))?.label || '' : pg.dataset.title || '';
 }

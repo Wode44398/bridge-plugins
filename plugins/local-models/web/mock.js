@@ -714,7 +714,7 @@ async function handle(path, body) {
 // ═══ 和 SDK 同形的 bridge ═══
 const theme = P.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.dataset.theme = theme;
-const info = { pluginId: 'local-models', theme, lang: P.get('lang') || 'zh', platform: 'web', user: null, mode: P.get('mode') || 'panel', app: null };
+const info = { pluginId: 'local-models', theme, lang: P.get('lang') || 'zh', platform: P.get('platform') || 'web', user: null, mode: P.get('mode') || 'panel', app: null };
 const themeFns = new Set();
 export const bridge = {
   get info() { return info; },

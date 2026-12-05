@@ -21,6 +21,9 @@ async function boot() {
   setLang(info.lang);
   S.mode = info.mode || 'embed';
   document.documentElement.dataset.mode = S.mode;
+  // 手机 App 的独立页（platform=android）由原生画了「‹ 标题」那条栏，和嵌在设置里一样算宿主有标题栏
+  S.hostBar = S.mode !== 'standalone' || info.platform === 'android';
+  document.documentElement.classList.toggle('hostbar', S.hostBar);
   document.title = t('本机模型');
   buildRoot($('#app'));
   root.addEventListener('click', onClick);
