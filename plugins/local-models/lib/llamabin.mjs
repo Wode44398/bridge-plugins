@@ -17,7 +17,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat, chmod } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, chmod, cp } from 'node:fs/promises';
 import path from 'node:path';
 import { request, getJson, getText, routeFor } from './sources.mjs';
 
@@ -102,7 +102,7 @@ export function pickAssets(assets, hw = {}) {
       .sort((x, y) => verNum(y.v) - verNum(x.v));
     for (const c of cands) {
       const cudart = assets.find((a) => new RegExp(`^cudart-llama-(?:b\\d+-)?bin-${osTag}-cuda-${c.v.replace('.', '\\.')}-${arch}\\.${ext}$`).test(a.name));
-      out.push({ backend: 'cuda', main: c.a, extra: cudart ? [cudart] : [], why: `N 卡，驱动支持 CUDA ${hw.cuda || '?'}，用 CUDA ${c.v} 版` });
+      out.push({ backend: 'cuda', variant: c.v, main: c.a, extra: cudart ? [cudart] : [], why: `N 卡，驱动支持 CUDA ${hw.cuda || '?'}，用 CUDA ${c.v} 版` });
     }
     if (!cands.length && hw.cuda) out.push({ skip: 'cuda', why: `驱动只支持到 CUDA ${hw.cuda}，没有对得上的 CUDA 包，改用 Vulkan` });
   }
@@ -246,28 +246,48 @@ export async function install({ tag, backend, dir, onProgress, signal, hw = {}, 
       say({ pct: 90, state: 'running', backend: c.backend, note: '试运行' });
       const probe = await smoke({ exe, backend: c.backend });
       if (!probe.ok) throw new Error(probe.note);
-      await rm(final, { recursive: true, force: true });
-      await rename(tmp, final);
+      await rm(final, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      await moveDir(tmp, final);
       const exeFinal = path.join(final, path.relative(tmp, exe));
-      for (const a of files) await rm(path.join(dl, a.name), { force: true }).catch(() => {});
+      // 装好了：下载缓存整个清掉（含前面退档那几种的包，留着只占地方）
+      await rm(dl, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+      // 不再把冒烟输出和报错原文写进 note（页面会把 note 当一句话显示）：退档记成结构化的 fellBack，页面自己拼「CUDA 13.5 没装上」
       const rec = {
-        id: `llamacpp-${r.tag}-${c.backend}`, kind: 'llamacpp', version: r.tag, backend: c.backend,
+        id: `llamacpp-${r.tag}-${c.backend}`, kind: 'llamacpp', version: r.tag, backend: c.backend, ...(c.variant ? { variant: c.variant } : {}),
         dir: path.dirname(exeFinal), exe: exeFinal, managed: true, addedAt: Date.now(),
-        note: [attempts.length ? `前面试过：${attempts.map((x) => `${x.backend}（${x.note}）`).join('；')}` : '', probe.note].filter(Boolean).join('。'),
+        ...(attempts.length ? { fellBack: attempts } : {}),
       };
-      say({ pct: 100, state: 'done', backend: c.backend, note: `装好了：llama.cpp ${r.tag} ${c.backend}` });
+      say({ pct: 100, state: 'done', backend: c.backend, tag: r.tag, note: `装好了：llama.cpp ${r.tag} ${c.backend}${c.variant ? ` ${c.variant}` : ''}` });
       return rec;
     } catch (e) {
-      await rm(tmp, { recursive: true, force: true }).catch(() => {});
+      await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
       if (e?.name === 'AbortError' || signal?.aborted) throw e;
-      attempts.push({ backend: c.backend, note: String(e?.message || e).slice(0, 200) });
+      attempts.push({ backend: c.backend, ...(c.variant ? { variant: c.variant } : {}), note: String(e?.message || e).slice(0, 200) });
       say({ pct: 0, state: 'running', backend: c.backend, note: `${c.backend} 版不行：${attempts.at(-1).note}${cands.indexOf(c) < cands.length - 1 ? '，换下一种' : ''}` });
     }
   }
-  const err = new Error(`llama.cpp 装不上：${attempts.map((x) => `${x.backend}——${x.note}`).join('；')}`);
+  const err = new Error(`llama.cpp 装不上：${attempts.map((x) => `${x.backend}${x.variant ? ` ${x.variant}` : ''}——${x.note}`).join('；')}`);
   err.attempts = attempts;
   say({ pct: 0, state: 'error', note: err.message });
   throw err;
+}
+
+/**
+ * 临时目录 → 正式目录。Windows 上刚跑过 llama-server（冒烟）的目录，进程句柄没放干净或杀毒软件在扫新执行过的 exe 时，
+ * 改名会 EPERM / EACCES / EBUSY——12-05 真机装 b12977 时 CUDA 13.5 包就因此被当成「装不上」，白白退到 12.4。
+ * 隔一会儿重试（默认最多约 17 秒）；还不行就复制过去再删临时目录（删不掉就留着，不算失败）。tries / waitMs 给测试缩短用。
+ */
+export async function moveDir(from, to, { tries = 12, waitMs = 250 } = {}) {
+  for (let i = 0; ; i++) {
+    try { await rename(from, to); return 'rename'; } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e?.code)) throw e;
+      if (i >= tries) break;
+      await new Promise((r) => setTimeout(r, Math.min(waitMs * (i + 1), 2000)));
+    }
+  }
+  try { await cp(from, to, { recursive: true, force: true }); } catch (e) { await rm(to, { recursive: true, force: true }).catch(() => {}); throw e; }
+  await rm(from, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+  return 'copy';
 }
 
 async function sha256File(f) {

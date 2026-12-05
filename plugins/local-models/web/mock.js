@@ -30,6 +30,11 @@ const ENGINES = () => [
   { id: 'llamacpp-b10729-cuda', kind: 'llamacpp', version: 'b10729', backend: 'cuda', dir: 'E:\\LLM\\llama.cpp\\bin', exe: 'llama-server.exe', managed: false, addedAt: '2026-08-12', note: '旧版，留作回滚' },
   { id: 'strata', kind: 'strata', dir: 'E:\\Strata', dataDir: 'E:\\Strata-data', startScript: 'E:\\Strata\\start-strata.bat', port: 8081 },
   { id: 'qwen-image', kind: 'qwen-image', script: 'C:\\bridge\\modules\\studio\\local-image\\server.py', managed: false },
+  // long=1 另加两条插件装的：0.2.0 的真记录（note 里是冒烟输出和退档报错原文，页面不该显示它）、0.2.1 起的记录（variant + 两次退档）
+  ...(P.get('long') === '1' ? [
+    { id: 'llamacpp-b12977-cuda', kind: 'llamacpp', version: 'b12977', backend: 'cuda', dir: 'C:\\bridge\\plugin-data\\local-models\\bin\\llama.cpp\\b12977-cuda', exe: 'llama-server.exe', managed: true, addedAt: '2026-12-05', note: '前面试过：cuda（EPERM: operation not permitted, rename \'C:\\bridge\\plugin-data\\local-models\\bin\\llama.cpp\\.tmp-b12977-cuda-16216\' -> \'C:\\bridge\\plugin-data\\local-models\\bin\\llama.cpp\\b12977-cuda\'）。能用：CUDA0: NVIDIA GeForce RTX 5090 (32579 MiB, 30991 MiB free)' },
+    { id: 'llamacpp-b12980-vulkan', kind: 'llamacpp', version: 'b12980', backend: 'vulkan', dir: 'C:\\bridge\\plugin-data\\local-models\\bin\\llama.cpp\\b12980-vulkan', exe: 'llama-server.exe', managed: true, addedAt: '2026-12-05', fellBack: [{ backend: 'cuda', variant: '13.5', note: '启动不了：缺运行库（CUDA 包没带全或 VC++ 运行库没装）' }, { backend: 'cuda', variant: '12.4', note: '启动不了：缺运行库（CUDA 包没带全或 VC++ 运行库没装）' }] },
+  ] : []),
 ];
 const LLAMA_NEW = { tag: 'b11602', date: '11-30', mb: 220 };
 const QWEN_SAMP = { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0 };
@@ -426,7 +431,7 @@ async function installLlama(tag = LLAMA_NEW.tag, quiet) {
     M.install.note = i < 22 ? `直连 GitHub · ${Math.round((i / 24) * LLAMA_NEW.mb)} / ${LLAMA_NEW.mb} MB · 52 MB/s` : '核对 sha256、冒烟测一次…';
     emit('install', M.install);
   }
-  const e = { id: `llamacpp-${tag}-cuda`, kind: 'llamacpp', version: tag, backend: 'cuda', dir: `E:\\LLM\\llama.cpp-${tag}\\bin`, exe: 'llama-server.exe', managed: true, addedAt: new Date().toISOString().slice(0, 10), note: '刚装的' };
+  const e = { id: `llamacpp-${tag}-cuda`, kind: 'llamacpp', version: tag, backend: 'cuda', variant: '13.5', dir: `E:\\LLM\\llama.cpp-${tag}\\bin`, exe: 'llama-server.exe', managed: true, addedAt: new Date().toISOString().slice(0, 10) };
   if (!M.engines.some((x) => x.id === e.id)) M.engines.unshift(e);
   if (!M.currentEngine) M.currentEngine = e.id;
   M.install = { pct: 1, note: '', state: 'done', tag };

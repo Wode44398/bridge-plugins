@@ -499,7 +499,7 @@ svg { display: block; flex: none; }
 .qrow.on .radio::after { transform: none; }
 .qrow .q { flex: 1; min-width: 0; font-size: 14px; }
 .qrow .q small { display: block; margin-top: 1px; color: var(--ink2); font-size: 12px; }
-.qrow .sz { flex: none; color: var(--ink2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.qrow .sz { flex: none; max-width: 45%; color: var(--ink2); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 .qrow .cb { opacity: 1; width: 18px; height: 18px; border-radius: 5px; }
 .qrow .cb svg { width: 12px; height: 12px; }
 .lab { margin: 18px 0 8px; color: var(--ink2); font-size: 12.5px; font-weight: 600; }
@@ -852,3 +852,11 @@ svg { display: block; flex: none; }
 .lm.narrow .mrow.img .mname { display: flex; align-items: center; }
 /* 确认框里的补充说明：淡字、紧贴正文 */
 .dlg p.dlg-note { margin-top: -8px; color: var(--ink3); font-size: 12.5px; overflow-wrap: anywhere; }
+/* llama.cpp 版本列表：左栏「版本 · 后端」+ 目录 + 退档说明，右格只放一句来历（最多三成半宽、可换行），不许把左栏挤成一字一行 */
+.vrow { padding-top: 10px; padding-bottom: 10px; }
+.vrow .q { display: flex; flex-direction: column; gap: 2px; }
+.vrow .q small { margin-top: 0; line-height: 1.45; }
+.vrow .q .mono { overflow-wrap: anywhere; }
+.vrow-t { font-weight: 500; }
+.vrow .q small.vrow-n { color: var(--ink3); }
+.vrow .sz { max-width: 35%; font-size: 12.5px; line-height: 1.45; }

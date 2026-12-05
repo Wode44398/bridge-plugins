@@ -101,11 +101,16 @@ test('安装：CUDA、Vulkan 版认不出显卡就退档，最后 CPU 版装好�
   assert.equal(rec.managed, true);
   assert.ok(existsSync(rec.exe));
   assert.ok(rec.exe.startsWith(path.join(dir, 'b100-cpu')));
-  assert.match(rec.note, /cuda（CUDA 版没认出显卡/);
-  assert.match(rec.note, /vulkan（VULKAN 版没认出显卡/);
+  // 退档记成结构化的 fellBack（带 CUDA 包版本），不再把报错原文和冒烟输出拼进 note
+  assert.equal(rec.note, undefined);
+  assert.deepEqual(rec.fellBack.map((x) => [x.backend, x.variant]), [['cuda', '13.5'], ['vulkan', undefined]]);
+  assert.match(rec.fellBack[0].note, /CUDA 版没认出显卡/);
+  assert.match(rec.fellBack[1].note, /VULKAN 版没认出显卡/);
   assert.ok(notes.some((n) => /换下一种/.test(n.note)));
   assert.equal(notes.at(-1).state, 'done');
+  assert.equal(notes.at(-1).tag, 'b100', 'done 事件带 tag（页面提示「llama.cpp b100 装好了」）');
   assert.ok(!existsSync(path.join(dir, 'b100-cuda')), '失败的那档不留半截');
+  assert.ok(!existsSync(path.join(dir, '.dl')), '装好后下载缓存（含退档那几种的包）清掉');
   const s = await L.smoke(rec);
   assert.equal(s.ok, true);
 });
@@ -113,6 +118,27 @@ test('安装：CUDA、Vulkan 版认不出显卡就退档，最后 CPU 版装好�
 test('指定 backend 就只装那一种，不退档；失败抛出原因', { timeout: 60000 }, async () => {
   const dir = path.join(t.dir, 'install2');
   await assert.rejects(L.install({ dir, backend: 'vulkan', hw: { platform: process.platform, arch: os.arch(), vendor: 'amd' } }), (e) => /装不上/.test(e.message) && e.attempts.length === 1);
+});
+
+// 12-05 真机：冒烟刚跑完，临时目录还被占着，改名报 EPERM，CUDA 13.5 被当成「装不上」退到了 12.4。
+// 用「目录里有文件开着」复现（Windows 上目录里有打开的句柄就改不了名，报 EPERM）。
+test('改名被占：等一会儿重试；一直被占就复制过去', { skip: !WIN, timeout: 30000 }, async () => {
+  const { openSync, closeSync, readFileSync: rf } = await import('node:fs');
+  const mk = (name) => { const d = path.join(t.dir, name); mkdirSync(path.join(d, 'sub'), { recursive: true }); writeFileSync(path.join(d, 'sub', 'a.txt'), 'hi'); return d; };
+  // 0.6 秒后放手：重试改名成功
+  const a = mk('mv-a'); const fa = openSync(path.join(a, 'sub', 'a.txt'), 'r');
+  setTimeout(() => closeSync(fa), 600);
+  assert.equal(await L.moveDir(a, path.join(t.dir, 'mv-a2')), 'rename');
+  assert.equal(rf(path.join(t.dir, 'mv-a2', 'sub', 'a.txt'), 'utf8'), 'hi');
+  assert.ok(!existsSync(a));
+  // 一直不放手：退到复制，正式目录完整；临时目录删不掉就留着，不算失败
+  const b = mk('mv-b'); const fb = openSync(path.join(b, 'sub', 'a.txt'), 'r');
+  try {
+    assert.equal(await L.moveDir(b, path.join(t.dir, 'mv-b2'), { tries: 2, waitMs: 50 }), 'copy');
+    assert.equal(rf(path.join(t.dir, 'mv-b2', 'sub', 'a.txt'), 'utf8'), 'hi');
+  } finally { closeSync(fb); }
+  // 别的错误照常抛
+  await assert.rejects(L.moveDir(path.join(t.dir, 'nope'), path.join(t.dir, 'nope2')), (e) => e.code === 'ENOENT');
 });
 
 test('冒烟：文件不在就说清楚', async () => {

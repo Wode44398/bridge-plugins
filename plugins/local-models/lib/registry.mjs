@@ -205,13 +205,22 @@ export function cleanEngine(raw) {
   }
   if (kind === 'command') return { ...base, dir: str(raw.dir, 1000) };
   const dir = str(raw.dir, 1000);
+  // variant：同一种后端的哪个包（CUDA 13.5 / 12.4）；fellBack：插件装的时候前面没装上的几种（页面拼「CUDA 13.5 没装上」，note 是原因）
+  const variant = str(raw.variant, 20);
+  const fellBack = Array.isArray(raw.fellBack) ? raw.fellBack.filter(isObj).slice(0, 6).map((x) => ({
+    backend: BACKENDS.includes(x.backend) ? x.backend : 'unknown',
+    ...(str(x.variant, 20) ? { variant: str(x.variant, 20) } : {}),
+    note: str(x.note, 200),
+  })) : [];
   return {
     ...base,
     version: str(raw.version, 40) || 'unknown',
     backend: BACKENDS.includes(raw.backend) ? raw.backend : 'unknown',
+    ...(variant ? { variant } : {}),
     dir,
     exe: str(raw.exe, 1000) || (dir ? path.join(dir, process.platform === 'win32' ? 'llama-server.exe' : 'llama-server') : ''),
     managed: raw.managed === true,
+    ...(fellBack.length ? { fellBack } : {}),
   };
 }
 

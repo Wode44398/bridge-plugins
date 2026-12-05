@@ -42,6 +42,8 @@ before(async () => {
   const store = new Map();
   store.set('doctor', { at: new Date().toISOString(), tier: '16g', tierLabel: '16 GB 显卡', checks: [], hw: { platform: process.platform, arch: 'x64', gpu: { vendor: 'nvidia', totalMiB: 16376, backend: 'cuda', cuda: '13.5', cc: 8.9 }, ram: { totalGB: 32 } } });
   store.set('localDirs', []);
+  // 上回查到的最新版（存的时候还没装它，newer 是 true）：装上以后页面不该再提示下载它
+  store.set('llamacppLatest', { tag: 'b200', date: '2026-12-04', newer: true, stable: null, checkedAt: 1 });
   ctx = {
     dataDir: paths.root, log() {}, warn() {},
     route: (m, p, h) => { if (routes.has(`${m} ${p}`)) throw new Error('重复登记 ' + p); routes.set(`${m} ${p}`, h); },
@@ -87,6 +89,21 @@ test('登记了契约第 5 节里归 C2 的接口；定时任务只登一次；�
   const d = ctx._deps.setup;
   assert.equal(typeof d.downloads, 'function'); assert.equal(typeof d.quickstart, 'function'); assert.equal(typeof d.latestEngine, 'function');
   assert.ok(Array.isArray(d.quickstart().steps));
+});
+
+test('「GitHub 上有新版」按现在登记着的版本现算，不信存下的 newer', () => {
+  const d = ctx._deps.setup;
+  assert.equal(d.latestEngine().newer, true, '一个 llama.cpp 都没有');
+  registry.upsertEngine({ id: 'llamacpp-b150-cuda', kind: 'llamacpp', version: 'b150', backend: 'cuda', dir: t.dir, managed: false });
+  assert.equal(d.latestEngine().newer, true, '装着的比它旧');
+  registry.upsertEngine({ id: 'llamacpp-b200-cuda', kind: 'llamacpp', version: 'b200', backend: 'cuda', variant: '13.5', dir: t.dir, managed: true, fellBack: [{ backend: 'cuda', variant: '13.5', note: 'x' }, { backend: 'weird', note: 'y' }] });
+  assert.equal(d.latestEngine().newer, false, '刚装上这一版');
+  assert.equal(d.latestEngine().tag, 'b200');
+  // 登记表留住 variant / fellBack（认不出的后端记 unknown）
+  const e = registry.engine('llamacpp-b200-cuda');
+  assert.equal(e.variant, '13.5');
+  assert.deepEqual(e.fellBack, [{ backend: 'cuda', variant: '13.5', note: 'x' }, { backend: 'unknown', note: 'y' }]);
+  for (const id of ['llamacpp-b150-cuda', 'llamacpp-b200-cuda']) registry.removeEngine(id);
 });
 
 test('推荐：按存着的体检结果（16 GB）', async () => {

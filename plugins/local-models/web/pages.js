@@ -1,5 +1,5 @@
 // 首页之外的几块：「帮我装好」（空状态 + 步骤）、这台电脑（体检子页）、引擎子页（llama.cpp / Strata）。
-import { t } from './i18n.js';
+import { t, joinList } from './i18n.js';
 import { $, $$, esc, I, chev, gb, hm, fmtGB, sizeL, icon } from './util.js';
 import { S, H, root, model, engine, llamas, curLlama, call, agList, toast, push, topPage, placeThumbs } from './core.js';
 
@@ -132,6 +132,18 @@ async function recheck(btn) {
 
 // ═══ 引擎 ═══
 const backendName = (b) => ({ cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU', metal: 'Metal', rocm: 'ROCm' }[b] || b || '');
+// 「CUDA 13.5」：同一种后端分几个包时带上包的版本（插件 0.2.1 起才记 variant，之前装的只有后端名）
+const buildName = (e) => `${backendName(e.backend)}${e.variant ? ` ${e.variant}` : ''}`;
+// 右边那格只写来历（一句短话）：插件装的 / 迁移来的那句 / 你自己的。
+// 插件装的不读 note：0.2.0 把冒烟输出和退档报错原文（带两段完整路径）写进了 note，放在这里会把整行撑乱
+const origin = (e) => (e.managed ? t('插件装的') : e.note ? t(e.note) : t('你自己的'));
+function llamaRow(e, cur) {
+  const fb = (e.fellBack || []).map(buildName);
+  return `<button type="button" class="qrow vrow${e.id === cur?.id ? ' on' : ''}" data-act="setllama" data-id="${esc(e.id)}"><span class="radio"></span>`
+    + `<span class="q"><span class="vrow-t">${esc(e.version)} · ${esc(buildName(e))}</span><small class="mono">${esc(e.dir)}</small>`
+    + `${fb.length ? `<small class="vrow-n">${t('先试的 {v} 没装上，换成了这个', { v: esc(joinList(fb)) })}</small>` : ''}</span>`
+    + `<span class="sz">${esc(origin(e))}</span></button>`;
+}
 function llamaHTML() {
   const ls = llamas();
   const cur = curLlama();
@@ -148,7 +160,7 @@ function llamaHTML() {
   return `<button type="button" class="lm-back" data-act="back">${I.chevL}${t('本机模型')}</button>
     <div class="dh"><span class="logo mono">${I.cube}</span><div class="dh-tx"><h1 class="dh-name">llama.cpp</h1><div class="dh-s">${t('能跑任何 GGUF 模型 · 插件直接拼 llama-server 的参数，不经启动脚本')}</div></div></div>
     <section class="sec"><div class="sec-h"><h2>${t('版本')}</h2><span class="aside">${t('新加的模型默认用选中的那个')}</span></div>
-      <div class="card qlist">${ls.length ? ls.map((e) => `<button type="button" class="qrow${e.id === cur?.id ? ' on' : ''}" data-act="setllama" data-id="${esc(e.id)}"><span class="radio"></span><span class="q">${esc(e.version)} · ${esc(backendName(e.backend))}<small class="mono">${esc(e.dir)}</small></span><span class="sz">${e.note ? esc(e.note) : e.managed ? t('插件装的') : t('你自己的')}</span></button>`).join('') : `<div class="fpath">${t('还没有')}</div>`}</div>
+      <div class="card qlist">${ls.length ? ls.map((e) => llamaRow(e, cur)).join('') : `<div class="fpath">${t('还没有')}</div>`}</div>
     </section>
     <section class="sec"><div class="sec-h"><h2>${t('更新')}</h2></div>
       <div class="card"><div class="row"><div class="row-tx"><div class="row-t">${upT}</div><div class="row-s">${upS}</div>

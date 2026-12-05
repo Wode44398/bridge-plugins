@@ -259,14 +259,17 @@ export async function registerSetupRoutes(ctx, deps) {
 
   // ── 引擎 ──
   let latestInfo = store.get('llamacppLatest', null);
-  if (deps.setup) deps.setup.latestEngine = () => latestInfo;
   let installing = null;
+  // newer 每次按现在登记着的版本现算：存下的那份是查的时候算的，之后装了这一版就过期了——
+  // 以前装完 b12977 页面还挂着「GitHub 上有 b12977 · 下载」，点了会把在用的目录删掉重装一遍
+  const newestLlama = () => registry.engines().filter((e) => e.kind === 'llamacpp').map((e) => e.version).sort((a, b) => L.buildNumber(b) - L.buildNumber(a))[0];
+  const latestView = () => { if (!latestInfo) return null; const cur = newestLlama(); return { ...latestInfo, newer: !cur || L.newerThan(latestInfo.tag, cur) }; };
+  if (deps.setup) deps.setup.latestEngine = latestView;
   async function checkLatest() {
     const l = await L.latest({ net: net() });
-    const cur = registry.engines().filter((e) => e.kind === 'llamacpp').map((e) => e.version).sort((a, b) => L.buildNumber(b) - L.buildNumber(a))[0];
-    latestInfo = { tag: l.tag, date: l.date, newer: !cur || L.newerThan(l.tag, cur), stable: l.stable || null, checkedAt: Date.now() };
+    latestInfo = { tag: l.tag, date: l.date, stable: l.stable || null, checkedAt: Date.now() };
     store.set('llamacppLatest', latestInfo);
-    return latestInfo;
+    return latestView();
   }
   async function installEngine({ tag, backend, hwInfo, onProgress, signal } = {}) {
     const h = hw.engineHints({ hw: hwInfo || lastDoc?.hw || (await doctorOrQuick()).hw });
