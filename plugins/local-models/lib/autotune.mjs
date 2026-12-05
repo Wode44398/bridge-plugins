@@ -13,6 +13,16 @@ export const MARGIN_MIB = 1536;
 export const SHARED_BASE_MIB = 650;
 export const SHARED_SLACK_MIB = 300;
 
+/**
+ * 真借了多少系统内存（MiB）：共享占用比基线多出 SHARED_SLACK_MIB 以上才算，没超就是 0。
+ * 和 afterLoad 的降档判断同一个口径；页面的「借了内存、速度减半」只看它——Windows 下共享占用常年有两三百 MiB，那不算借。
+ */
+export function spillOf(model, sharedMiB) {
+  if (!(sharedMiB > 0)) return 0;
+  const base = model?.meta?.autotune?.baseSharedMiB ?? SHARED_BASE_MIB;
+  return sharedMiB > base + SHARED_SLACK_MIB ? Math.round(sharedMiB - base) : 0;
+}
+
 /** 契约：plan(model, gpu) → launch。没显卡（cpu / metal 也照样按 32k 起）。 */
 export function plan(model, gpu = null) {
   const l = { ...(model?.launch || {}) };

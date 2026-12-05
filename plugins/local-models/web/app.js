@@ -145,13 +145,23 @@ function openTarget(s) {
 }
 
 // —— 显卡 ——
+// 别的程序占的显存：按进程的计数器（Windows「GPU Process Memory」）是提交量，偶尔报出比整卡还大的离谱值
+// （12-05 bridge-client 报 320 GB，等比例一摊就成了「别的程序 26.6 GB」）。整卡已用（nvidia-smi）是准的：
+// 别的程序 ≤ 整卡已用 − 在跑的模型，按进程的只用来列名字、按这个上限等比例缩。
 function otherMiB() {
   const g = S.st.gpu;
   if (!g) return 0;
-  const o = sum((g.others || []).map((x) => x.mib));
-  if (o) return o;
   const cur = S.st.current;
-  return Math.max(0, (g.usedMiB || 0) - (cur?.phase === 'on' ? cur.selfMiB || 0 : 0));
+  const cap = g.usedMiB != null ? Math.max(0, g.usedMiB - (cur?.phase === 'on' ? cur.selfMiB || 0 : 0)) : Infinity;
+  const o = sum((g.others || []).map((x) => x.mib));
+  if (o) return Math.min(o, cap);
+  return cap === Infinity ? 0 : cap;
+}
+function otherList(other) {
+  const list = S.st.gpu?.others || [];
+  const o = sum(list.map((x) => x.mib));
+  const k = o > other && o > 0 ? other / o : 1;
+  return list.map((x) => ({ ...x, mib: x.mib * k })).filter((x) => x.mib >= 100);
 }
 function renderGpu() {
   const el = $('#gpu', root);
@@ -187,7 +197,8 @@ function renderGpu() {
     const fit = Math.max(0, total - other);
     const shownCur = Math.min(curMiB, fit);
     const shownLoad = Math.min(loadMiB, fit - shownCur);
-    const spill = curOn ? cur.sharedMiB || Math.max(0, curMiB + other - total) : 0;
+    // spillMiB：后端按「共享占用比基线多出 300 MiB 以上」算的真借用（Windows 下共享占用常年有几百 MiB，不算借）
+    const spill = curOn ? cur.spillMiB || Math.max(0, curMiB + other - total) : 0;
     const pct = (v) => (v / total) * 100 + '%';
     const vb = $('#mVram', el);
     $('[data-s="cur"]', vb).style.width = pct(shownCur);
@@ -198,7 +209,7 @@ function renderGpu() {
     const leg = [];
     if (curOn) leg.push(`<span><i class="model"></i><em>${esc(cm.label)}</em> <b>${gb(curMiB)} GB</b></span>`);
     if (loading) leg.push(`<span><i class="model" style="opacity:.55"></i><em>${esc(cm.label)}${t('（加载中）')}</em> <b>${gb(loadMiB)} GB</b></span>`);
-    const others = g.others || [];
+    const others = otherList(other);
     leg.push(`<span class="tip" tabindex="0"><i class="other"></i>${t('别的程序')} <b>${gb(other)} GB</b>${others.length ? `<span class="tipbox">${others.map((o) => `<div><span>${esc(o.name)}</span><b>${gb(o.mib)} GB</b></div>`).join('')}</span>` : ''}</span>`);
     leg.push(`<span><i class="free"></i>${t('空闲')} <b>${gb(Math.max(0, fit - shownCur - shownLoad))} GB</b></span>`);
     if (spill) leg.push(`<span><i class="spill"></i>${t('借用系统内存')} <b>${gb(spill)} GB</b></span>`);
@@ -257,7 +268,7 @@ function renderRun() {
     prog = `<div class="prog"><i style="width:${Math.min(1, frac) * 100}%"></i></div>`;
     pgPct = Math.min(1, frac);
   } else if (cur?.phase === 'on' && cm) {
-    const spill = cur.sharedMiB || 0;
+    const spill = cur.spillMiB || 0;
     k = spill ? 'spill' : 'on';
     tt = `<span class="dot ${spill ? 'crit' : 'on'}" data-dot></span><span class="gpu-run-n">${t('{name} 在跑', { name: esc(cm.label) })}</span>`;
     if (spill) {

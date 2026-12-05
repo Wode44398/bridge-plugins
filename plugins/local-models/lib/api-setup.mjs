@@ -336,18 +336,12 @@ export async function registerSetupRoutes(ctx, deps) {
     // 读一个量化的头（取最小的那个，省流量）拿层数、KV 结构，用来估每个量化放不放得下
     let head = null;
     try { head = await S.remoteGguf(hub, repo, g.quants[0].files[0], net(), { totalSize: g.quants[0].bytes }); } catch { /* 读不到就只按文件大小估 */ }
-    // Qwen4 这类：n-gram 表单独放在每个量化的最后一个分片、运行时留在内存。读一个量化最后一片的头确认，
-    // 确认了就按「最后一片的大小」从每个分片量化的显存估算里扣掉（不扣的话 32 GB 卡上 4 位版都显示放不下）
-    let pleLast = false;
-    const multi = head ? g.quants.find((q) => q.files.length > 1) : null;
-    if (multi) { try { pleLast = (await S.remoteGguf(hub, repo, multi.files.at(-1), net())).pleBytes > 0; } catch { /* 读不到就不扣 */ } }
-    const sizeOf = (p) => files.find((f) => f.path === p)?.size || 0;
+    const pleLast = head ? await pleLastShard(hub, repo, g.quants, net()) : false;
     const doc = await doctorOrQuick();
     const avail = R.list(doc).availMiB;
     const mmproj = g.acc.filter((a) => a.role === 'mmproj').sort((a, b) => Number(/(?<!b)f16/i.test(b.path)) - Number(/(?<!b)f16/i.test(a.path)))[0];
     const quants = g.quants.filter((q) => !/^(BF16|F16|F32)$/i.test(q.q) || g.quants.length < 3).map((q) => {
-      const pleBytes = pleLast && q.files.length > 1 ? sizeOf(q.files.at(-1)) : 0;
-      const est = vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params, pleBytes }, sizes: { model: q.bytes, mmproj: mmproj?.bytes } }, { ...launch, vision: !!mmproj && launch.vision });
+      const est = vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params, pleBytes: pleOf(q, files, pleLast) }, sizes: { model: q.bytes, mmproj: mmproj?.bytes } }, { ...launch, vision: !!mmproj && launch.vision });
       return { q: q.q, files: q.files, gb: q.gb, bytes: q.bytes, sha256: q.sha256, est: est.total, verdict: vram.verdict(est.total, avail, avail >= 15000 ? 1536 : 768) };
     });
     const fitting = quants.filter((q) => q.verdict === 'ok');
@@ -617,7 +611,8 @@ export async function estimateRepo({ hub = 'ms', repo, quant, launch = {}, net =
     const files = await S.listFiles(hub, repo, net);
     const g0 = S.groupFiles(files);
     const small = g0.quants[0];
-    c = { at: Date.now(), files, head: small ? S.remoteGguf(hub, repo, small.files[0], net, { totalSize: small.bytes }).catch(() => null) : Promise.resolve(null) };
+    const head = small ? S.remoteGguf(hub, repo, small.files[0], net, { totalSize: small.bytes }).catch(() => null) : Promise.resolve(null);
+    c = { at: Date.now(), files, head, pleLast: head.then((h) => (h ? pleLastShard(hub, repo, g0.quants, net) : false)) };
     repoCache.set(k, c);
     if (repoCache.size > 30) repoCache.delete(repoCache.keys().next().value);
   }
@@ -625,8 +620,24 @@ export async function estimateRepo({ hub = 'ms', repo, quant, launch = {}, net =
   const q = g.quants.find((x) => x.q.toLowerCase() === String(quant || '').toLowerCase()) || g.quants[0];
   if (!q) throw Object.assign(new Error('这个仓库里没有 GGUF'), { status: 404 });
   const head = await c.head;
-  const mm = g.acc.find((a) => a.role === 'mmproj'); const mtp = g.acc.find((a) => a.role === 'mtp');
-  const l = { ...launch, vision: !!mm && launch.vision !== false, spec: launch.spec === 'mtp' && !mtp ? 'off' : launch.spec };
-  return vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params }, sizes: { model: q.bytes, mmproj: mm?.bytes, draft: mtp?.bytes } }, l);
+  const pleBytes = pleOf(q, c.files, await c.pleLast);
+  const mm = g.acc.find((a) => a.role === 'mmproj');
+  // MTP 层在主文件里（Qwen4）：仓库里单放的 MTP 头不下、不算；投机解码照开
+  const mtp = head?.mtpBuiltin ? null : g.acc.find((a) => a.role === 'mtp');
+  const l = { ...launch, vision: !!mm && launch.vision !== false, spec: launch.spec === 'mtp' && !mtp && !head?.mtpBuiltin ? 'off' : launch.spec };
+  return vram.estimate({ meta: { ...(head || {}), sizeBytes: q.bytes, params: head?.params, pleBytes }, sizes: { model: q.bytes, mmproj: mm?.bytes, ...(mtp ? { draft: mtp.bytes } : {}) } }, l);
+}
+
+/**
+ * Qwen4 这类：n-gram 表单独放在每个分片量化的最后一片、运行时留在内存。读一个分片量化最后一片的头确认一次
+ * （那一片只有一个张量，头很小）。确认了，每个分片量化的显存估算就按「最后一片的大小」扣掉——不扣的话 32 GB 卡上 4 位版都显示放不下。
+ */
+export async function pleLastShard(hub, repo, quants, net = {}) {
+  const multi = (quants || []).find((q) => q.files.length > 1);
+  if (!multi) return false;
+  try { return (await S.remoteGguf(hub, repo, multi.files.at(-1), net)).pleBytes > 0; } catch { return false; }
+}
+export function pleOf(q, files, pleLast) {
+  return pleLast && q.files.length > 1 ? files.find((f) => f.path === q.files.at(-1))?.size || 0 : 0;
 }
 

@@ -271,6 +271,13 @@ export async function apply(ctx) {
       est: (await estOf(m)) || { total: null },
     };
   }
+  // 页面显示的「借了系统内存」：按 autotune 的基线口径算（C2 不在就按 650 MiB 基线 + 300 MiB 余量）
+  const spillOf = (cur) => {
+    const m = registry.model(cur.id);
+    if (c2.autotune?.spillOf) return c2.autotune.spillOf(m, cur.sharedMiB);
+    const base = m?.meta?.autotune?.baseSharedMiB ?? 650;
+    return cur.sharedMiB > base + 300 ? Math.round(cur.sharedMiB - base) : 0;
+  };
   const othersSwr = swr(() => c2.vram.otherProcs({ excludePids: [supervisor.snapshot().current?.pid, supervisor.current()?.handle?.wrapper, supervisor.current()?.handle?.launcher].filter(Boolean) }), 15_000);
   async function snapshot() {
     const s = supervisor.snapshot();
@@ -292,7 +299,7 @@ export async function apply(ctx) {
     return {
       gpu: g ? { name: g.name, totalMiB: g.totalMiB, usedMiB: g.usedMiB, backend: g.backend, others } : null,
       ram,
-      current: s.current ? { id: s.current.id, phase: s.current.phase, pct: s.current.pct, reason: s.current.reason, by: s.current.by, since: s.current.since, ...(s.current.selfMiB != null ? { selfMiB: s.current.selfMiB } : {}), ...(s.current.sharedMiB != null ? { sharedMiB: s.current.sharedMiB } : {}), ...(s.current.ramGB != null ? { ramGB: s.current.ramGB } : {}), inflight: s.current.inflight, kind: s.current.kind, ...(s.current.gen ? { gen: s.current.gen } : {}) } : null,
+      current: s.current ? { id: s.current.id, phase: s.current.phase, pct: s.current.pct, reason: s.current.reason, by: s.current.by, since: s.current.since, ...(s.current.selfMiB != null ? { selfMiB: s.current.selfMiB } : {}), ...(s.current.sharedMiB != null ? { sharedMiB: s.current.sharedMiB, spillMiB: spillOf(s.current) } : {}), ...(s.current.ramGB != null ? { ramGB: s.current.ramGB } : {}), inflight: s.current.inflight, kind: s.current.kind, ...(s.current.gen ? { gen: s.current.gen } : {}) } : null,
       queue: s.queue,
       lastUse: s.lastUse,
       policy: policy(),

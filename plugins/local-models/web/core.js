@@ -157,7 +157,7 @@ export function stateOf(m) {
     return { k: 'gen', cls: 'on', html: `<span class="dot on"></span><span class="mstate-tx">${tx}</span>`, short: t('生成中') };
   }
   if ((cur?.id === m.id && cur.phase === 'on') || m.state === 'on') {
-    const sp = cur?.id === m.id && (cur.sharedMiB || 0) > 0;
+    const sp = cur?.id === m.id && (cur.spillMiB || 0) > 0;
     return { k: sp ? 'spill' : 'on', cls: sp ? 'crit' : 'on', html: `<span class="dot ${sp ? 'crit' : 'on'}"></span><span class="mstate-tx">${sp ? t('在跑 · 借了内存') : t('在跑')}</span>`, short: t('已加载') };
   }
   return { k: 'off', cls: '', html: `<span class="dot off"></span><span class="mstate-tx">${t('未加载')}</span>`, short: t('用时加载 · {t}', { t: loadText(loadSecOf(m)) }) };

@@ -226,6 +226,7 @@ function snap() {
       const self = est(m, m.launch).total;
       cur.selfMiB = Math.min(self, availMiB());
       cur.sharedMiB = Math.max(0, self - availMiB());
+      cur.spillMiB = cur.sharedMiB;   // mock 的共享占用就是纯溢出（没有 Windows 那几百 MiB 的底）
       cur.ramGB = ramOf(m);
     } else if (m) cur.ramGB = ramOf(m);
     if (m && cur.phase === 'on' && M.gen && M.gen.model === m.id) { const { model: _, ...g } = M.gen; cur.gen = g; }

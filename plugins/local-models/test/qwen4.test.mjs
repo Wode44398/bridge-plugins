@@ -165,3 +165,29 @@ test('推荐清单：Qwen4 两个分片都下、登记成内置 MTP、32 GB 卡�
   const q = l.more.find((x) => x.id === 'qwen4-35b-a3b');
   assert.ok(q && q.warn.includes('发布不到两周，先观察'));
 });
+
+test('页面读数：共享占用在 Windows 基线内不算借内存；按进程计数器报出比整卡还大的值丢掉', async () => {
+  const { spillOf } = await import('../lib/autotune.mjs');
+  assert.equal(spillOf({}, 258), 0);              // 12-05 实见：Qwen4 在跑、没溢出时共享占用 192–258 MiB
+  assert.equal(spillOf({}, 900), 0);              // 650 基线 + 300 余量以内
+  assert.equal(spillOf({}, 1200), 550);
+  assert.equal(spillOf({ meta: { autotune: { baseSharedMiB: 192 } } }, 600), 408);
+  assert.equal(spillOf(null, null), 0);
+  const V = await import('../lib/vram.mjs');
+  try {
+    V._setRunner({ _fakeWin: true, run: async () => '', ps: async () => 'ADAPTER\tluid_0x0_0x1\t29000\n69988\tbridge-client\t328455\n13212\tllama-server\t27130\n3260\tdwm\t2100\n' });
+    const o = await V.otherProcs({ excludePids: [13212] });
+    assert.ok(!o.some((x) => x.name === 'bridge-client'), JSON.stringify(o));
+    const dwm = o.find((x) => x.name === 'dwm');
+    assert.ok(dwm && dwm.mib > 1500 && dwm.mib <= 2100, JSON.stringify(o));
+  } finally { V._setRunner(null); }
+});
+
+test('从仓库估显存：分片量化扣掉最后一片（n-gram 表）；MTP 层在主文件里时不把单放的 MTP 头算成草稿', async () => {
+  const { pleOf } = await import('../lib/api-setup.mjs');
+  const files = [{ path: 'Q/a-00001-of-00002.gguf', size: 23e9 }, { path: 'Q/a-00002-of-00002.gguf', size: 11.5e9 }];
+  const q = { files: files.map((f) => f.path) };
+  assert.equal(pleOf(q, files, true), 11.5e9);
+  assert.equal(pleOf(q, files, false), 0);
+  assert.equal(pleOf({ files: ['one.gguf'] }, files, true), 0);
+});

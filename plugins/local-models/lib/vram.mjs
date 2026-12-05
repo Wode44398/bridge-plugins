@@ -236,6 +236,8 @@ export async function otherProcs({ excludePids = [], minMiB = 100 } = {}) {
       const lines = String(out).split(/\r?\n/).map((l) => l.split('\t')).filter((x) => x.length === 3);
       const adapterUsed = Number(lines.find((x) => x[0] === 'ADAPTER')?.[2]) || 0;
       rows = lines.filter((x) => x[0] !== 'ADAPTER').map(([p, n, m]) => ({ pid: Number(p), name: n || `pid ${p}`, mib: Number(m) }));
+      // 单个进程报的比整卡已用还多 = 计数器读数不可信（12-05 实见 bridge-client 报 320 GB），丢掉，别让它把别人的摊薄
+      if (adapterUsed > 0) rows = rows.filter((r) => !(r.mib > adapterUsed));
       const sum = rows.reduce((s, r) => s + (r.mib || 0), 0);
       if (adapterUsed > 0 && sum > adapterUsed) for (const r of rows) r.mib = Math.round(r.mib * adapterUsed / sum);
     } catch { return []; }
