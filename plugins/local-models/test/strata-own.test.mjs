@@ -80,6 +80,7 @@ test('改过名字的权重：另起「<文件夹>-Strata」硬链接成清单�
     const a = launchArgs({ ...s, customId: 'qwen4-35b-a3b-custom-qwen4-35b-a3b-heretic' }, c.launch, 8082);
     assert.deepEqual(a.slice(0, 7), ['launch', '--family', 'qwen4-35b-a3b', '--model', 'qwen4-35b-a3b-custom-qwen4-35b-a3b-heretic', '--save-preset', 'Qwen4 35B-A3B Heretic']);
     assert.ok(!a.includes('--model-path') && !a.includes('--custom-label'));
+    assert.ok(!a.some((x) => String(x).startsWith('mtp=')), '草稿层还没在文件旁边：不硬塞 --mtp（引擎会起不来）');
 
     // 任务里那一步：硬链接
     for (const l of c.plan.link) linkOrCopy(l.from, l.to);
@@ -96,6 +97,14 @@ test('改过名字的权重：另起「<文件夹>-Strata」硬链接成清单�
     const c2 = cands.get(m.id);
     assert.equal(c2.files.find((f) => f.t === '引擎视图').st, 'ok');
     assert.equal(c2.plan.mtp, null);
+    // 草稿层在文件旁边了：Strata 不给自定义版本开 MTP（按型号名判断），插件按官方的起法经 --set 交给引擎
+    const am = launchArgs({ ...s, customId: 'qwen4-35b-a3b-custom-qwen4-35b-a3b-heretic' }, c.launch, 8082);
+    const at = am.indexOf('--mtp');
+    assert.deepEqual(am.slice(at, at + 8), ['--mtp', 'on', '--set', `mtp=${path.join(target, 'mtp-rt')}`, '--set', 'spec=3', '--set', 'spec-min-p=0.5']);
+    assert.deepEqual(launchArgs({ ...s, customId: 'x' }, { ...c.launch, mtp: 4 }, 8082).filter((x) => /^spec=/.test(x)), ['spec=4']);
+    const off = launchArgs({ ...s, customId: 'x' }, { ...c.launch, mtp: 0 }, 8082);
+    assert.ok(off.includes('off') && !off.some((x) => /^mtp=/.test(x)), 'MTP 关掉时不加');
+    assert.ok(!launchArgs({ family: 'qwen4-35b-a3b', model: 'UD-Q4_K_XL', modelPath: target }, c.launch, 8082).some((x) => /^mtp=/.test(x)), '官方那份照旧交给 Strata 自己');
 
     // 自定义版本文件旁边的引擎视图没了：报缺（不能让 Strata 去共用文件夹拿官方的）；别处准备的（打包）缺了照旧不算
     const eng = { dir: t.dir };

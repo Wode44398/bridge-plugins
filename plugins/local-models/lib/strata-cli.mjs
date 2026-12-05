@@ -151,8 +151,15 @@ export function launchArgs(strata, launch, port) {
   a.push('--vision', l.vision === false ? 'off' : 'on');
   a.push('--parallel', String(Math.max(1, Math.min(16, Number(l.parallel) || 1))));
   const mtp = Number.isFinite(Number(l.mtp)) ? Number(l.mtp) : 2;
+  // Qwen4 的自定义版本：Strata 0.2.28 按运行配置的 model_name 判断能不能开 MTP（qwen4_family.mtp_ready），
+  // 自定义名不认 → launch 把 qwen4_mtp 删掉、serve 也不加 --mtp，只剩后缀草稿。草稿层就在文件旁边（setup 准备的 / 从官方硬链接的 mtp-rt，
+  // 从 Qwen 官方仓库取、和权重无关），按官方那份的起法直接经 --set 交给引擎：--mtp <rt> --spec K --spec-min-p 0.5（K 默认 3，同官方）。
+  // 草稿只是提议、主模型逐个核对，答案不变；12-05 实测 Heretic 接受率 69–81%，生成快 37–55%。
+  const rt = s.customId && s.family === 'qwen4-35b-a3b' && s.modelPath ? path.join(s.modelPath, 'mtp-rt') : '';
   if (mtp <= 0) a.push('--mtp', 'off');
-  else {
+  else if (rt && existsSync(path.join(rt, 'dense.bin'))) {
+    a.push('--mtp', 'on', '--set', `mtp=${rt}`, '--set', `spec=${mtp === 2 ? 3 : mtp}`, '--set', 'spec-min-p=0.5');
+  } else {
     a.push('--mtp', 'on');
     if (mtp !== 2) a.push('--set', `spec=${mtp}`);
   }

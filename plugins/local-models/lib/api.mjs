@@ -215,8 +215,15 @@ export function registerApi(ctx, deps) {
   route('POST', 'models/bench', async (req, res, url, b) => {
     const m = needModel(b.id);
     if (m.kind === 'image') throw bad('图像模型不用这个');
-    const r = await deps.bench(m.id);
-    registry.patchModel(m.id, { meta: { ...m.meta, bench: { at: Date.now(), ...r } } });
+    // dep：点名测某一份部署（不是在用的那份也行，经路由「模型@部署」加载那一份）；不给 = 在用的那份
+    const dep = b.dep ? String(b.dep) : '';
+    if (dep && !(m.deploys || []).some((d) => d.id === dep)) throw bad('没有这份部署', 404);
+    const r = await deps.bench(dep ? `${m.id}@${dep}` : m.id);
+    if (dep) {
+      const needle = registry.modelAt(m.id, dep)?.meta?.bench?.needle;   // 长文找暗号那次的结果留着（这里只测速）
+      registry.patchDeploy(m.id, dep, { meta: { bench: { at: Date.now(), ...r, ...(needle ? { needle } : {}) } } });
+    }
+    else registry.patchModel(m.id, { meta: { ...m.meta, bench: { at: Date.now(), ...r } } });
     deps.refresh();
     return r;
   });
