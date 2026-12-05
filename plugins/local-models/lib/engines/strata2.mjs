@@ -19,8 +19,13 @@ export function missingFiles(model, engine) {
   const s = model.strata || {};
   const out = [];
   if (s.modelPath && !existsSync(s.modelPath)) out.push(s.modelPath);
-  // 准备出来的文件缺了不算缺（下次加载 Strata 会重新准备）；只看模型本身的文件
-  for (const f of s.files || []) if (!f.prep && f.path && !existsSync(f.path)) out.push(f.path);
+  // 准备出来的文件缺了不算缺（下次加载 Strata 会重新准备）；只看模型本身的文件。
+  // 例外：自己的权重装成的「自定义」，文件旁边的引擎视图缺了要报——Strata 重新准备时会去共用的 prepared 文件夹找，用上官方那份（= 跑官方权重）
+  const ownDir = s.customId && s.modelPath ? path.resolve(s.modelPath).toLowerCase() + path.sep : '';
+  for (const f of s.files || []) {
+    if (!f.path || existsSync(f.path)) continue;
+    if (!f.prep || (ownDir && path.resolve(f.path).toLowerCase().startsWith(ownDir))) out.push(f.path);
+  }
   return [...new Set(out)];
 }
 

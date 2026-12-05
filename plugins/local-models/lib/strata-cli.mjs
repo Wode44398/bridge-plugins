@@ -136,9 +136,16 @@ export function launchArgs(strata, launch, port) {
   const l = launch || {};
   const a = ['launch'];
   if (s.family) a.push('--family', s.family);
-  if (s.model) a.push('--model', s.model);
-  if (s.modelPath) a.push('--model-path', s.modelPath);
-  if (s.customLabel) a.push('--custom-label', s.customLabel);
+  if (s.customId) {
+    // 自己的权重、已经由 installOwnArgs 装成一份「自定义」：按它的 id 起，文件与准备好的引擎视图都写在它自己的运行配置里。
+    // 0.2.28 的 launch 不给名字时按「档位 + 上下文」起 profile（ud-q4_k_xl-256k），会和官方那份撞名、照官方的配置起——
+    // 所以一律带 --save-preset 给它一个自己的名字（profile = launch-<名字>）。
+    a.push('--model', s.customId, '--save-preset', s.preset || s.customLabel || s.customId);
+  } else {
+    if (s.model) a.push('--model', s.model);
+    if (s.modelPath) a.push('--model-path', s.modelPath);
+    if (s.customLabel) a.push('--custom-label', s.customLabel);
+  }
   a.push('--context', ctxArg(l.ctx));
   if (l.kv) a.push('--kv', l.kv);
   a.push('--vision', l.vision === false ? 'off' : 'on');
@@ -155,6 +162,33 @@ export function launchArgs(strata, launch, port) {
   else if (!s.family && s.modelPath) a.push('--drafting', 'mtp');
   a.push('--port', String(port || 8082), '--access', 'local', '--no-api-key', '--tune', 'skip');
   return a;
+}
+
+/**
+ * 自己的权重（微调版）第一次：经 `strata install`（参数原样交给 setup.py）装成一份「自定义」。
+ * 不能用 `strata launch --model-path … --custom-label …`：0.2.28 的 launch 认「你自己的文件」用的是旧指纹表，它不认 Qwen4，
+ * 于是不给这份分自定义 id，照官方那份的运行配置起——跑的是官方权重（12-05 真机踩到）。setup 自己是认的，会写一份
+ * strata-<系列>-custom-<名字>.json，引擎视图按 --prepared-beside-files 准备在文件旁边（不和官方那份共用）。
+ *   own：{ family, model, dir（文件夹，文件已是清单里的名字）, label, dataDir? }；launch：{ ctx, kv, vision, mtp }
+ */
+export function installOwnArgs(own, launch = {}) {
+  const l = launch || {};
+  const a = ['install', '--yes', '--no-start', '--family', own.family, '--model', own.model, '--gguf-dir', own.dir, '--custom-label', own.label,
+    '--prepared-beside-files', '--context', ctxArg(l.ctx), '--vision', l.vision === false ? 'no' : 'yes', '--mtp', Number(l.mtp) <= 0 ? 'off' : 'on'];
+  if (l.kv) a.push('--kv', l.kv);
+  if (own.dataDir) a.push('--data-dir', own.dataDir);
+  return a;
+}
+/** 装好的自定义版本：[{ id, label, family, model, config, dir }]（`strata models list` + 读它的运行配置认文件夹）。 */
+export async function customBuilds(home, opts = {}) {
+  const j = await cliJson(home, ['models', 'list', '--output', 'json'], { timeout: 120_000, ...opts });
+  const out = [];
+  for (const r of j.models || []) {
+    if (!r?.custom || !r.id) continue;
+    const conf = r.source_config ? readRunConfig(r.source_config) : null;
+    out.push({ id: r.id, label: r.display_name || r.name || '', family: r.base_family || '', model: r.base_model || '', config: r.source_config || '', dir: conf?.own_gguf_dir || conf?.custom_source || '' });
+  }
+  return out;
 }
 
 export const scan = (home, dir, opts) => cliJson(home, ['scan', dir, '--output', 'json'], { timeout: 120_000, ...opts });

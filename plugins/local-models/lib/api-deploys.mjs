@@ -7,7 +7,7 @@
 //   POST engines/strata/check             查新版本（strata update --check；没装就看 GitHub 发布页）
 //   POST engines/strata/install           装 / 更新新版 Strata（任务）
 //   POST engines/strata/select { id }     新加的 Strata 部署默认用哪一版
-//   POST engines/strata/clean             清掉 Strata 准备出来的文件（不在跑的那几份；下次加载会重新准备）
+//   POST engines/strata/clean             清掉 Strata 准备出来的文件（不在跑的那几份；下次加载会重新准备；自定义版本文件旁边的引擎视图不清）
 //   POST engines/strata/migrate           把旧版上的部署迁到新版（任务：每份在新版上试一份）
 //   GET  strata/plan?family=&build=       从清单装之前算要下多少（strata launch --plan）
 //   POST strata/install { family, build } 从清单装（任务）
@@ -156,8 +156,11 @@ export function registerDeployApi(ctx, deps) {
     for (const m of registry.models()) for (const d of m.deploys || []) {
       if (!isStrata2(d.strata)) continue;
       const busy = cur && cur.id === m.id && (cur.dep || '') === d.id;
+      // 自己的权重装成的「自定义」：文件旁边的引擎视图不清——清了 Strata 下次会去共用的 prepared 文件夹里找，用上官方那份的视图（= 跑官方权重）
+      const ownDir = d.strata.customId && d.strata.modelPath ? path.resolve(d.strata.modelPath).toLowerCase() + path.sep : '';
       for (const f of d.strata.files || []) {
         if (!f.prep || !existsSync(f.path)) continue;
+        if (ownDir && path.resolve(f.path).toLowerCase().startsWith(ownDir)) continue;
         if (busy) { left.push(f.path); continue; }
         try { const st = statSync(f.path); const bytes = st.isDirectory() ? cli.dirBytes(f.path) : st.size; rmSync(f.path, { recursive: true, force: true }); freed += bytes; } catch (e) { left.push(f.path); ctx.warn(`清准备文件出错：${f.path}：${e?.message || e}`); }
       }

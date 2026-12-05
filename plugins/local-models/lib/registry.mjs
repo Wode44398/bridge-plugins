@@ -143,7 +143,7 @@ function cleanFiles(f0) {
 
 // Strata 的部署信息。老版（E:\Strata，经 start-strata.bat 起）：variant / env / configs / names / required / mmproj；
 // 新版（官方发行版，经 `strata launch` 起）：family / model（strata launch 的 --family / --model）、modelPath（--model-path，用自己的文件）、
-// customLabel、files（这一份用到的文件：{ role, path, bytes, same?（几份部署共用的同一个文件的键）, prep?（Strata 自己准备的）}）、
+// customLabel、customId / preset（自己的权重装成的「自定义」：按 id 起、带自己的 preset 名，见 strata-cli 的 launchArgs）、files（这一份用到的文件：{ role, path, bytes, same?（几份部署共用的同一个文件的键）, prep?（Strata 自己准备的）}）、
 // drafting（'mtp' | 'dflash2' | ''）、profile（strata launch 起出来的 profile 名，第一次加载后记下）。
 export function isStrata2(s) { return !!(s && (s.family || s.model)); }
 function cleanStrata(s0) {
@@ -158,6 +158,8 @@ function cleanStrata(s0) {
       family: str(s.family, 60), model: str(s.model, 60),
       ...(absOrEmpty(s.modelPath) ? { modelPath: absOrEmpty(s.modelPath) } : {}),
       ...(str(s.customLabel, 80) ? { customLabel: str(s.customLabel, 80) } : {}),
+      ...(str(s.customId, 120) ? { customId: str(s.customId, 120) } : {}),
+      ...(str(s.preset, 80) ? { preset: str(s.preset, 80) } : {}),
       ...(['mtp', 'dflash2'].includes(s.drafting) ? { drafting: s.drafting } : {}),
       ...(str(s.profile, 80) ? { profile: str(s.profile, 80) } : {}),
       files,

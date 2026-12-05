@@ -6,7 +6,7 @@
 // 失败 / 停下：卸载、把试用部署移掉（已经下好的文件留着，下次接着用）。
 
 import path from 'node:path';
-import { existsSync, mkdirSync, linkSync, copyFileSync, statSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, linkSync, copyFileSync, statSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import * as cli from './strata-cli.mjs';
@@ -118,7 +118,8 @@ export function createJobs(deps) {
     const launch = { ...cand.launch, ...(L && typeof L === 'object' ? L : {}) };
     const steps = [];
     (plan.download || []).forEach((f, i) => steps.push(['dl' + i, `下载${path.basename(f.dest)}（${(f.size / 1e9).toFixed(1)} GB）`]));
-    if ((plan.link || []).length) steps.push(['link', '一样的文件建硬链接共用']);
+    if ((plan.link || []).length) steps.push(['link', plan.install ? '硬链接成 Strata 认的文件名（不另占空间）' : '一样的文件建硬链接共用']);
+    if (plan.install) steps.push(['own', 'Strata 装成一份单独的「自定义」（核 sha256、准备引擎视图）']);
     steps.push(['load', `试加载（${kL(launch.ctx)} 上下文）`]);
     steps.push(['bench', '测速']);
     if (launch.ctx >= 200_000) steps.push(['needle', `长文找暗号（读满约九成上下文）`]);
@@ -132,18 +133,24 @@ export function createJobs(deps) {
           begin(j, 'link');
           let saved = 0;
           for (const l of plan.link) { check(j); saved += linkOrCopy(l.from, l.to); }
+          // 改过的权重：MTP 草稿层（从 Qwen 官方仓库取的、和权重无关）从官方那份硬链接过来，省得 Strata 再下
+          const mtp = plan.mtp;
+          if (mtp?.from && mtp?.to) for (const n of readdirSync(mtp.from)) { if (statSync(path.join(mtp.from, n)).isFile()) saved += linkOrCopy(path.join(mtp.from, n), path.join(mtp.to, n)); }
           done(j, 'link', saved ? `共用 ${(saved / 1e9).toFixed(1)} GB` : '已经有了');
         }
+        // 改过的权重：先装成一份「自定义」，之后按它的 id 起（见 strata-cli 的 installOwnArgs / launchArgs）
+        let customId = '';
+        if (plan.install) customId = await installOwn(j, 'own', eng, plan.install, launch);
         // 登记成试用部署
         const files = filesOf(plan, cand);
         const d = registry.addDeploy(modelId, {
           id: 'strata', kind: 'strata', engine: eng.id, build: plan.build || cand.build || '', trial: true, userTuned: true,
-          strata: { ...plan.strata, files }, launch,
+          strata: { ...plan.strata, ...(customId ? { customId } : {}), files }, launch,
           meta: { quant: plan.build || cand.build || '', sizeBytes: files.filter((f) => !f.prep).reduce((s, f) => s + (f.bytes || 0), 0), ...(m.meta?.source ? { source: m.meta.source } : {}) },
         });
         depId = d.dep;
         deps.refresh?.();
-        const first = (cand.files || []).some((f) => f.st === 'prep');   // 候选里标了「要准备」的（以前准备过的标成「有了」）
+        const first = !plan.install && (cand.files || []).some((f) => f.st === 'prep');   // 候选里标了「要准备」的（以前准备过的标成「有了」）
         await loadDep(j, 'load', modelId, depId, first ? '第一次：Strata 先准备引擎视图（只做一次）' : '');
         const bench = await measure(j, modelId, depId, launch);
         await unloadIf(modelId, depId);
@@ -158,6 +165,31 @@ export function createJobs(deps) {
         throw e;
       }
     });
+  }
+
+  /** 经 `strata install` 把自己的权重装成一份「自定义」，回它的 id。装过的（同一个文件夹）直接认。 */
+  async function installOwn(j, stepId, eng, own, launch) {
+    begin(j, stepId, '核对文件');
+    const find = async () => (await cli.customBuilds(eng.dir).catch(() => [])).find((b) => b.family === own.family && b.dir && path.resolve(b.dir).toLowerCase() === path.resolve(own.dir).toLowerCase());
+    let last = ''; let bad = '';
+    const r = await cli.runCliStream(eng.dir, cli.installOwnArgs(own, launch), {
+      timeout: 60 * 60_000, signal: j.ac.signal,
+      onLine: (line) => {
+        const s = line.trim(); if (!s) return;
+        last = s;
+        if (/^\[X\]/.test(s)) bad = s.replace(/^\[X\]\s*/, '');   // setup 停下的那一项（后面还跟着「怎么修」和 Setup stopped）
+        const g = /checking .*?([\d.]+)\s*\/\s*([\d.]+)\s*GB/i.exec(s);
+        if (g) prog(j, stepId, Number(g[1]) / Number(g[2]), `核对 sha256 ${g[1]} / ${g[2]} GB`);
+        else if (/Preparing the trunk view/i.test(s)) prog(j, stepId, null, '准备引擎视图（约 1–2 分钟）');
+        else if (/is not the published file/i.test(s)) prog(j, stepId, null, '不是官方发布的那份（微调版），Strata 按原样用');
+      },
+    });
+    check(j);
+    if (r.code !== 0) throw new Error(`Strata 没装上这份：${(bad || last).slice(0, 300) || r.error || `退出码 ${r.code}`}`);
+    const b = await find();
+    if (!b) throw new Error('Strata 装完了，但它的自定义清单里找不到这一份');
+    done(j, stepId, `装成「${b.label || own.label}」（${b.id}）`);
+    return b.id;
   }
 
   function filesOf(plan, cand) {

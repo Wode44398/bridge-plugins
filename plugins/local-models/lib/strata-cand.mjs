@@ -2,7 +2,9 @@
 //
 // 怎么算（都是真扫出来的，不猜）：
 //   llama.cpp 的模型 → `strata scan <它的文件夹>`：
-//     ① 有一档能直接起（can_start）：文件一个都不用下，就用这个文件夹（Heretic 这种改过张量的，按大小认作 UD-Q4_K_XL）；
+//     ① 有一档能直接起（can_start）：文件一个都不用下，就用这个文件夹；
+//        文件名不是清单里的（Heretic 这种改过权重的，按大小认作 UD-Q4_K_XL）：另起「<文件夹>-Strata」硬链接成清单名、带 --custom-label、
+//        引擎视图准备在那里（见 ownCand 上面的说明）；
 //     ② 起不了，但里面有文件和 Strata 发布过的某一档对得上（pinned_name，比如 UD-Q4_K_M 的第二片 = UD-Q4_K_XL 的第二片）：
 //        那一档放到同一层的「<基名>-<档>」文件夹，对得上的文件建硬链接共用，缺的分片从原来的仓库下（大小与 sha256 照仓库的文件清单核）；
 //        那个文件夹已经齐了（以前补过）就直接用；
@@ -37,7 +39,7 @@ export const RELEASE_OF_VARIANT = {
 const DEFAULT_LAUNCH = { ctx: 262_144, kv: 'int8', vision: true, mtp: 2, parallel: 1 };
 
 /**
- * deps：registry、releaseEngine()（发行版的引擎记录，没装回 null）、net()（下载线路）、listFiles(hub, repo, net)、log、onChange()
+ * deps：registry、scan?(home, dir)（测试换掉 strata scan）、releaseEngine()（发行版的引擎记录，没装回 null）、net()（下载线路）、listFiles(hub, repo, net)、log、onChange()
  */
 export function createCandidates(deps) {
   const { registry } = deps;
@@ -116,10 +118,11 @@ export function createCandidates(deps) {
   async function scanCand(m, llama, eng, home) {
     const folder = path.dirname(llama.files.model);
     let sc;
-    try { sc = await cli.scan(home, folder); } catch (e) { return { status: 'no', kind: 'try', why: `strata scan 没扫成：${e.message}` }; }
+    try { sc = await (deps.scan || cli.scan)(home, folder); } catch (e) { return { status: 'no', kind: 'try', why: `strata scan 没扫成：${e.message}` }; }
     const llamaInodes = new Set(llamaFiles(llama).map(fileInode).filter(Boolean));
     // ① 能直接起
     const okBuild = (sc.builds || []).find((b) => b.can_start);
+    if (okBuild && ownBuild(okBuild, sc, llama)) return ownCand(m, okBuild, sc, folder, llama, llamaInodes, eng);
     if (okBuild) return fromBuild(m, okBuild, sc.use, folder, llamaInodes, eng, { why: 'strata scan 扫过这个文件夹：能直接起。文件一个都不用下，也不改动。' });
     // ② 有文件对得上某一档
     const pin = (sc.files || []).find((f) => f.family && f.pinned_name && SHARD.test(f.pinned_name));
@@ -134,7 +137,7 @@ export function createCandidates(deps) {
       // 那个文件夹已经齐了（以前补过）：直接用
       if (existsSync(target)) {
         try {
-          const t = await cli.scan(home, target);
+          const t = await (deps.scan || cli.scan)(home, target);
           const b = (t.builds || []).find((x) => x.can_start);
           if (b) return fromBuild(m, b, t.use, target, llamaInodes, eng, { why: `Strata 只认它清单里的文件。llama.cpp 那份 ${quant || '量化'} 不在清单里，${build} 在；${target} 已经齐了，和 llama.cpp 那份一样的文件是共用的。` });
         } catch {}
@@ -202,6 +205,55 @@ export function createCandidates(deps) {
     };
   }
 
+  // 自己的权重（Heretic 这种微调版）：scan 按「大小 + 文件头」认成了某一档，但文件名不是 Strata 清单里的名字。12-05 真机踩到三道坎：
+  //   · `strata launch` 只把文件夹交给 setup（不转交 --gguf-file），setup 按清单名找文件 → 「…-00001-of-00002.gguf is missing」；
+  //   · 自带文件准备出来的引擎视图按档位共用一个文件夹（<上一层>/<系列>/prepared/<档>），只在比第一片旧时才重做 → 静默用上官方的视图；
+  //   · `strata launch --custom-label` 认自定义靠旧指纹表，它不认 Qwen4：不分自定义 id，照官方那份的运行配置与 profile 起 = 跑官方权重。
+  // 所以一律：① 同一层另起「<文件夹名>-Strata」，文件硬链接成清单里的名字（不另占空间）；
+  //   ② 第一次经 `strata install`（参数原样交给 setup）装成一份「自定义」：--custom-label 单独一份运行配置与打包，
+  //      --prepared-beside-files 把引擎视图准备在这个文件夹里；MTP 草稿层从 Qwen 官方仓库取、和权重无关，官方那份准备过就硬链接过来；
+  //   ③ 之后按自定义 id 起（`--model <id> --save-preset <名字>`），profile 是它自己的，见 strata-cli 的 launchArgs。
+  function ownBuild(b, sc) {
+    return (b.files || []).some((f) => {
+      const pin = pinnedOf(sc, f.path);
+      return pin && path.basename(f.path).toLowerCase() !== pin.toLowerCase();
+    });
+  }
+  function ownCand(m, b, sc, folder, llama, llamaInodes, eng) {
+    const target = path.join(path.dirname(folder), `${path.basename(folder)}-Strata`);
+    const family = sc.use?.family || b.family; const model = sc.use?.model || b.model;
+    const files = []; const sfiles = []; const link = [];
+    for (const f of b.files || []) {
+      const to = path.join(target, pinnedOf(sc, f.path) || path.basename(f.path));
+      link.push({ from: f.path, to });
+      const renamed = path.basename(to) !== path.basename(f.path);
+      files.push({ t: roleName(f.role), gb: GBn(f.bytes), st: 'share', s: renamed ? `硬链接成 Strata 认的名字 ${path.basename(to)}，不另占空间` : '硬链接过去，不另占空间' });
+      sfiles.push({ role: roleName(f.role), path: to, bytes: f.bytes || 0, same: 'link:' + path.basename(to).toLowerCase() });
+    }
+    const view = (b.prepared || []).find((p) => p.what === 'model view for the engine');
+    const trunk = view?.name ? path.join(target, view.name) : '';
+    const viewDone = !!trunk && size(trunk) > 0 && existsSync(trunk + '.prepared.json');
+    const shared = path.join(path.dirname(folder), family, 'prepared', model, 'mtp-rt');
+    const mtp = existsSync(path.join(target, 'mtp-rt', 'dense.bin')) ? null : existsSync(path.join(shared, 'dense.bin')) ? { from: shared, to: path.join(target, 'mtp-rt') } : null;
+    if (view) files.push({ t: '引擎视图', gb: GBn(view.bytes) || null, st: viewDone ? 'ok' : 'prep', s: viewDone ? '以前准备过，直接用' : `Strata 从这份权重准备（只做一次，约 1–2 分钟），放在 ${target}，不和官方那份共用` });
+    if (mtp) files.push({ t: 'MTP 草稿层', gb: null, st: 'share', s: '和官方那份是同一份（从 Qwen 官方仓库取的），硬链接过来' });
+    const customLabel = String(m.label || '').replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim() || m.id;
+    const strata = { family, model, modelPath: target, customLabel, preset: customLabel };
+    // Strata 的数据目录（打包写在 <它>/packs）：官方那份在用的就是模型文件夹上两层（E:\LLM\models\… → E:\LLM）时沿用，否则交给 Strata 自己定
+    const up2 = path.dirname(path.dirname(target));
+    const dataDir = existsSync(path.join(up2, 'packs')) ? up2 : '';
+    const prepGB = viewDone ? 0 : (Number(view?.bytes) || 0) / 1e9;
+    return {
+      status: 'ok', kind: 'try', build: model, engine: eng.id, files, own: true,
+      why: `这份是改过的权重：Strata 按大小认作 ${model}，但文件名和内容都不是它清单里那份。` +
+        `它只认清单里的文件名，准备出来的引擎视图又和官方那份共用一个文件夹，直接起会找不到文件，或者悄悄跑成官方权重。` +
+        `所以在 ${target} 硬链接成它认的名字，装成一份单独的「自定义」（自己的配置、打包和引擎视图${prepGB ? `，多占约 ${Math.round(prepGB)} GB` : ''}），按它自己的名字起。`,
+      est: estOf(strata, DEFAULT_LAUNCH, eng, { diskGB: 0, prepGB: Math.round(prepGB * 10) / 10 || null }),
+      launch: { ...DEFAULT_LAUNCH },
+      plan: { strata: { ...strata, files: sfiles }, download: [], link, build: model, targetDir: target, mtp, install: { family, model, dir: target, label: customLabel, ...(dataDir ? { dataDir } : {}) } },
+    };
+  }
+
   function estOf(strata, launch, eng, extra = {}) {
     const e = strata2Estimate({ strata, launch }, launch, { availMiB: deps.availMiB?.() ?? null });
     return { ctxMax: strataCtxMax(strata), vramGB: Math.round(e.total / 102.4) / 10, ramGB: Math.round(e.ram.needGB), loadSec: null, ...extra };
@@ -251,6 +303,9 @@ export function createCandidates(deps) {
 }
 
 const size = (p) => { try { return statSync(p).size; } catch { return 0; } };
+const samePath = (a, b) => path.resolve(String(a || '')).toLowerCase() === path.resolve(String(b || '')).toLowerCase();
+/** scan 结果里这个文件对上的清单文件名（没对上回 ''）。 */
+function pinnedOf(sc, p) { return (sc.files || []).find((x) => samePath(x.path, p))?.pinned_name || ''; }
 function llamaFiles(d) {
   const out = [];
   const f = d.files?.model;
