@@ -1,5 +1,5 @@
 {
-  "seq": 8,
+  "seq": 9,
   "plugins": {
     "hello-world": [
       {
@@ -156,6 +156,19 @@
         "size": 649923,
         "date": "2026-12-05",
         "notes": "修了一处内存泄漏：agent 经本机模型聊天时，每条请求的内容在回复完后没有释放，一直留在 bridge 的内存里。对话越长、用得越久占得越多，连着跑几十万 token 的长对话时半小时就能把 bridge 撑到内存耗尽、崩溃重启。更新后请求一结束内存就收回。"
+      },
+      {
+        "version": "0.4.0",
+        "engines": {
+          "bridge": ">=9.80",
+          "pluginApi": 3
+        },
+        "restart": false,
+        "url": "https://github.com/Wode44398/bridge-plugins/releases/download/local-models-v0.4.0/local-models-0.4.0.zip",
+        "sha256": "4dfb00fe2531831f400f81037aa51cc0ab5f609b23e2c0c6e587e6880bd6430c",
+        "size": 693507,
+        "date": "2026-12-06",
+        "notes": "新增第三种托管引擎 Basalt（NVIDIA Blackwell / RTX 50 系专用）：原生 NVFP4 4 位量化，单文件 .basalt 内置权重、分词、识图投影与草稿头，不与 GGUF 共用文件。引擎页查新、一键安装与升级、多版本并存（各自独立虚拟环境）；从内置官方清单下载单文件模型后自动试加载、测速、长文找暗号；「添加模型 › 本机文件」能识别任意本地 .basalt（含 Heretic 这类社区无审查包），挂到已有模型下当一份新部署、或新建为独立模型。与 llama.cpp / Strata 共用同一张显卡槽，排队换卡照旧，同一模型的多份部署照样并排比、一键换；思考档位与流式用量自动适配。RTX 5090 上 Qwen4 35B-A3B 开 256K 上下文实测：生成约 591 token/秒（Strata 同口径约 353）、热加载约 20 秒（Strata 约 58 秒）、显存约 24.6 GB（Strata 约 25.4 GB）。"
       }
     ]
   }
