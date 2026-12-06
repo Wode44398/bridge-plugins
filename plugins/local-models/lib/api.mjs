@@ -10,7 +10,7 @@ import { existsSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { LmError } from './supervisor.mjs';
 import { probe as probeEndpoint } from './engines/external.mjs';
 import { MODEL_ID_RE, AGENTS, TEMPLATES, EXTERNAL_ENGINES, checkImageLaunch, cleanThinking, isStrata2 } from './registry.mjs';
-import { strata2Estimate, fileInode } from './deploys.mjs';
+import { strata2Estimate, basaltEstimate, fileInode } from './deploys.mjs';
 import { RELEASE_ENGINE_ID } from './migrate.mjs';
 import { writeSettings as writeImageSettings } from './engines/qwen-image.mjs';
 import { readMarker, MARKER } from './image-install.mjs';
@@ -190,6 +190,7 @@ export function registerApi(ctx, deps) {
       for (const d of m.deploys) {
         if (d.kind === 'llamacpp') files.push(...shardsOf(d.files?.model || ''), d.files?.mmproj, d.files?.draft, d.files?.dflash);
         if (d.kind === 'strata' && isStrata2(d.strata)) files.push(...(d.strata.files || []).map((f) => f.path));
+        if (d.kind === 'basalt' && d.files?.model) files.push(d.files.model);
       }
       for (const f of [...new Set(files.filter(Boolean))]) {
         if (others.has(path.resolve(f).toLowerCase()) || !existsSync(f)) continue;
@@ -248,6 +249,13 @@ export function registerApi(ctx, deps) {
     } catch {}
     // 新版 Strata：显存固定的几样 + 专家缓存吃满剩下的；内存是专家副本、n-gram 表、整段缓存。
     // engine=strata-release：给「用 Strata 试一下」那张单子估（这个模型还没有新版的部署，按候选的家族估）
+    if (model && (url.searchParams.get('engine') === 'basalt' || (url.searchParams.get('engine') !== RELEASE_ENGINE_ID && model.kind === 'basalt'))) {
+      const ramAvailGB = Math.round(((os.freemem() / 1e9) + (snap?.ramGB || 0)) * 10) / 10;
+      const patchL = url.searchParams.get('launch') ? JSON.parse(url.searchParams.get('launch')) : {};
+      const famK = url.searchParams.get('family') || model.basalt?.family || '';
+      const rec = famK && !model.basalt?.family ? { ...model, basalt: { family: famK } } : model;
+      return basaltEstimate(rec, { ...(model.kind === 'basalt' ? model.launch : {}), ...patchL }, { availMiB, ramAvailGB });
+    }
     if (model && (url.searchParams.get('engine') === RELEASE_ENGINE_ID || isStrata2(model.strata))) {
       const cand = !isStrata2(model.strata) ? deps.candidates?.get(model.id) : null;
       const rec = cand?.plan?.strata ? { ...model, strata: cand.plan.strata, launch: { ...cand.launch } } : model;

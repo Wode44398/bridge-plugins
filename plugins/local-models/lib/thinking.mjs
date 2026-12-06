@@ -144,6 +144,15 @@ export function rewriteBody(body, model) {
       const name = model.strata?.names?.[0];
       if (name) out.model = name;
     }
+  } else if (kind === 'basalt') {
+    if (out.temperature == null) out.temperature = 1.0;
+    const kw = isObj(out.chat_template_kwargs) ? { ...out.chat_template_kwargs } : {};
+    // Basalt 的 serve/frontend.py 认 chat_template_kwargs.preserve_reasoning（不认 preserve_thinking），同时认顶层 reasoning_effort
+    if ('preserve_thinking' in kw && !('preserve_reasoning' in kw)) kw.preserve_reasoning = !!kw.preserve_thinking;
+    if (kw.enable_thinking === false) out.reasoning_effort = 'none';
+    else if (kw.reasoning_effort) out.reasoning_effort = kw.reasoning_effort;
+    if (Object.keys(kw).length) out.chat_template_kwargs = kw;
+    if (out.stream === true && !(out.stream_options && typeof out.stream_options === 'object')) out.stream_options = { include_usage: true };
   } else if (kind === 'llamacpp') {
     if (Array.isArray(out.tools) && out.tools.length && out.parallel_tool_calls === undefined) out.parallel_tool_calls = true;
   } else if (kind === 'external') {

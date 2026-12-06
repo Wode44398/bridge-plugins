@@ -20,9 +20,9 @@ export const MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const ENGINE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const DEPLOY_ID_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 // 分部署的几种引擎；别的（external / command / image）只有一种跑法
-export const DEPLOY_KINDS = ['llamacpp', 'strata'];
+export const DEPLOY_KINDS = ['llamacpp', 'strata', 'basalt'];
 // 部署那一层的字段（别的都是模型的）
-const DEP_KEYS = ['kind', 'engine', 'build', 'files', 'launch', 'strata', 'userTuned', 'trial'];
+const DEP_KEYS = ['kind', 'engine', 'build', 'files', 'launch', 'strata', 'basalt', 'userTuned', 'trial'];
 // meta 里属于「这一份部署」的键（量化、文件大小、测速、校准、验收、模板核对、来源仓库…）；别的（架构、训练上下文、层数…）是权重本身的
 export const DEP_META = ['quant', 'sizeBytes', 'fileSizes', 'bench', 'calib', 'accepted', 'ramGB', 'ramMeasuredGB', 'mtpBuiltin', 'pleBytes', 'template', 'autotune', 'source', 'ctxMax', 'error'];
 /** `qwen4-35b-a3b@strata` → { id, dep }；不带 @ 的 dep 为 ''。 */
@@ -31,15 +31,17 @@ export function splitRef(name) {
   const i = s.lastIndexOf('@');
   return i > 0 ? { id: s.slice(0, i), dep: s.slice(i + 1) } : { id: s, dep: '' };
 }
-export const KINDS = ['llamacpp', 'strata', 'external', 'command', 'image'];
+export const KINDS = ['llamacpp', 'strata', 'basalt', 'external', 'command', 'image'];
 export const AGENTS = ['claude', 'dimensio', 'codex', 'agy'];   // agy = Antigravity（bridge 9.73 起能接外接模型）
 export const EFFORT_IDS = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const TEMPLATES = ['qwen38', 'qwen4', 'enable_thinking', 'reasoning_effort', 'none'];
 export const LLAMA_KV = ['q8_0', 'q8q4', 'q4_0', 'f16'];
 export const STRATA_KV = ['int8', 'k8v4', 'q4_0'];
+export const BASALT_KV = ['int8', 'fp16', 'fp8', 'q4_0', 'k8v4', 'nvfp4'];
+export const BASALT_DRAFTER = ['auto', 'dflash2', 'mtp', 'off'];
 export const SPEC = ['off', 'mtp', 'dflash'];
 export const BACKENDS = ['cuda', 'vulkan', 'cpu', 'metal', 'rocm', 'unknown'];
-export const ENGINE_KINDS = ['llamacpp', 'strata', 'command', 'qwen-image'];
+export const ENGINE_KINDS = ['llamacpp', 'strata', 'basalt', 'command', 'qwen-image'];
 export const EXTERNAL_ENGINES = ['vllm', 'sglang', 'ollama', 'lmstudio'];
 
 // ── 图像模型（Qwen Image 2.1）的启动参数：同 Studio 的 home/settings.json（local-image.mjs 的 DEFAULT_SETTINGS / normalizeSettings）──
@@ -119,6 +121,18 @@ function cleanLaunch(kind, l, files, v2 = false) {
       stream: bool(r.stream, true),
     };
   }
+  if (kind === 'basalt') {
+    return {
+      ctx: int(r.ctx, 8192, 1_048_576, 262_144),
+      kv: BASALT_KV.includes(r.kv) ? r.kv : 'int8',
+      vision: bool(r.vision, true),
+      drafter: BASALT_DRAFTER.includes(r.drafter) ? r.drafter : 'auto',
+      pleIo: r.pleIo === 'direct' ? 'direct' : 'ram',
+      maxRunning: int(r.maxRunning, 0, 64, 0),
+      fitMaxTokens: bool(r.fitMaxTokens, true),
+      extra: str(r.extra, 1000),
+    };
+  }
   if (kind === 'external') return { ctx: int(r.ctx, 1024, 4_194_304, 32_768), vision: bool(r.vision, false) };
   const out = {
     ctx: int(r.ctx, 512, 4_194_304, 32_768),
@@ -178,6 +192,24 @@ function cleanStrata(s0) {
 const pick = (o, keys) => { const out = {}; for (const k of keys) if (isObj(o) && o[k] !== undefined) out[k] = structuredClone(o[k]); return out; };
 const omit = (o, keys) => { const out = {}; if (isObj(o)) for (const [k, v] of Object.entries(o)) if (!keys.includes(k) && v !== undefined) out[k] = structuredClone(v); return out; };
 
+function cleanBasalt(b0) {
+  const b = isObj(b0) ? b0 : {};
+  const kvs = Array.isArray(b.kvChoices) ? b.kvChoices.filter((k) => BASALT_KV.includes(k)) : [];
+  return {
+    ...(str(b.family, 60) ? { family: str(b.family, 60) } : {}),
+    ...(str(b.build, 60) ? { build: str(b.build, 60) } : {}),
+    ...(str(b.repo, 160) ? { repo: str(b.repo, 160) } : {}),
+    ...(str(b.file, 200) ? { file: str(b.file, 200) } : {}),
+    ...(typeof b.hasVision === 'boolean' ? { hasVision: b.hasVision } : {}),
+    ...(typeof b.hasDflash2 === 'boolean' ? { hasDflash2: b.hasDflash2 } : {}),
+    ...(typeof b.hasMtp === 'boolean' ? { hasMtp: b.hasMtp } : {}),
+    ...(typeof b.hasPle === 'boolean' ? { hasPle: b.hasPle } : {}),
+    ...(typeof b.dense === 'boolean' ? { dense: b.dense } : {}),
+    ...(Number.isFinite(Number(b.ctxMax)) && Number(b.ctxMax) >= 8192 ? { ctxMax: int(b.ctxMax, 8192, 4_194_304, 262_144) } : {}),
+    ...(kvs.length ? { kvChoices: uniq(kvs) } : {}),
+  };
+}
+
 /** 一份部署。fallbackId：没给 id 时用的（老的拍平记录升级成部署时用引擎类型当 id）。 */
 export function cleanDeploy(raw, { fallbackId } = {}) {
   if (!isObj(raw)) return null;
@@ -186,9 +218,11 @@ export function cleanDeploy(raw, { fallbackId } = {}) {
   if (!DEPLOY_ID_RE.test(id)) id = fallbackId || kind;
   const files = cleanFiles(raw.files);
   const s = kind === 'strata' ? cleanStrata(raw.strata) : null;
+  const ba = kind === 'basalt' ? cleanBasalt(raw.basalt) : null;
   return {
     id, kind, engine: str(raw.engine, 64), build: str(raw.build, 60), files,
     ...(s ? { strata: s } : {}),
+    ...(ba ? { basalt: ba } : {}),
     launch: cleanLaunch(kind, raw.launch, files, isStrata2(s)),
     userTuned: raw.userTuned === true,
     ...(raw.trial === true ? { trial: true } : {}),
@@ -360,6 +394,19 @@ export function cleanEngine(raw) {
       ...(isObj(raw.parts) ? { parts: structuredClone(raw.parts) } : {}),
     };
   }
+  if (kind === 'basalt') {
+    const dir = str(raw.dir, 1000);
+    const win = process.platform === 'win32';
+    return {
+      ...base,
+      version: str(raw.version, 40) || 'unknown',
+      dir,
+      exe: str(raw.exe, 1000) || (dir ? path.join(dir, 'bin', win ? 'basalt.exe' : 'basalt') : ''),
+      python: str(raw.python, 1000) || (dir ? path.join(dir, win ? '.venv\\Scripts\\python.exe' : '.venv/bin/python') : ''),
+      port: int(raw.port, 1, 65535, 8083),
+      managed: raw.managed === true,
+    };
+  }
   if (kind === 'command') return { ...base, dir: str(raw.dir, 1000) };
   const dir = str(raw.dir, 1000);
   // variant：同一种后端的哪个包（CUDA 13.5 / 12.4）；fellBack：插件装的时候前面没装上的几种（页面拼「CUDA 13.5 没装上」，note 是原因）
@@ -390,6 +437,7 @@ export function createRegistry(files, { onChange } = {}) {
   let engines = [];
   let current = '';
   let strataCurrent = '';   // 新加 Strata 部署默认用哪一版（Strata 页「版本」里选中的那个）
+  let basaltCurrent = '';   // 新加 Basalt 部署默认用哪一版（Basalt 页「版本」里选中的那个）
   let migrations = [];
   const listeners = new Set(onChange ? [onChange] : []);
 
@@ -403,14 +451,16 @@ export function createRegistry(files, { onChange } = {}) {
     engines = (Array.isArray(e?.engines) ? e.engines : []).map(cleanEngine).filter(Boolean);
     current = typeof e?.current === 'string' ? e.current : '';
     strataCurrent = typeof e?.strataCurrent === 'string' ? e.strataCurrent : '';
+    basaltCurrent = typeof e?.basaltCurrent === 'string' ? e.basaltCurrent : '';
     fixCurrent();
   }
   function fixCurrent() {
     if (!engines.some((x) => x.id === current && x.kind === 'llamacpp')) current = engines.find((x) => x.kind === 'llamacpp')?.id || '';
     if (!engines.some((x) => x.id === strataCurrent && x.kind === 'strata')) strataCurrent = (engines.find((x) => x.kind === 'strata' && x.channel === 'release') || engines.find((x) => x.kind === 'strata'))?.id || '';
+    if (!engines.some((x) => x.id === basaltCurrent && x.kind === 'basalt')) basaltCurrent = engines.find((x) => x.kind === 'basalt')?.id || '';
   }
   const saveModels = () => writeJsonAtomic(files.models, { v: 2, migrations, models });
-  const saveEngines = () => writeJsonAtomic(files.engines, { v: 1, engines, current, ...(strataCurrent ? { strataCurrent } : {}) });
+  const saveEngines = () => writeJsonAtomic(files.engines, { v: 1, engines, current, ...(strataCurrent ? { strataCurrent } : {}), ...(basaltCurrent ? { basaltCurrent } : {}) });
   const emit = (what) => { for (const fn of listeners) { try { fn(what); } catch {} } };
   const notFound = () => Object.assign(new Error('没有这个模型'), { status: 404 });
   const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -553,13 +603,23 @@ export function createRegistry(files, { onChange } = {}) {
       saveEngines();
       emit('engines');
     },
+    /** 新加的 Basalt 部署默认用哪一版。 */
+    basaltCurrent: () => basaltCurrent,
+    selectBasalt(id) {
+      const e = engines.find((x) => x.id === id);
+      if (!e || e.kind !== 'basalt') throw bad('没有这个 Basalt', 404);
+      basaltCurrent = id;
+      saveEngines();
+      emit('engines');
+    },
     upsertEngine(raw) {
       const rec = cleanEngine(raw);
       if (!rec) throw Object.assign(new Error('引擎记录不合法'), { status: 400 });
       const i = engines.findIndex((x) => x.id === rec.id);
       if (i >= 0) engines[i] = { ...rec, addedAt: engines[i].addedAt }; else engines.push(rec);
-      // 新装的官方发行版：新加的 Strata 部署默认用它（以前选的是源码版那份）
+      // 新装的官方发行版：新加的 Strata / Basalt 部署默认用它
       if (i < 0 && rec.kind === 'strata' && rec.channel === 'release') strataCurrent = rec.id;
+      if (i < 0 && rec.kind === 'basalt' && rec.managed) basaltCurrent = rec.id;
       fixCurrent();
       saveEngines();
       emit('engines');
@@ -587,6 +647,7 @@ export function createRegistry(files, { onChange } = {}) {
       const e = engines.find((x) => x.id === model.engine);
       if (e) return structuredClone(e);
       if (model.kind === 'llamacpp') { const c = engines.find((x) => x.id === current); return c ? structuredClone(c) : null; }
+      if (model.kind === 'basalt') { const c = engines.find((x) => x.id === basaltCurrent); return c ? structuredClone(c) : null; }
       if (model.kind === 'command') return { id: 'command', kind: 'command', dir: '' };
       // 图像模型：登记了图像引擎就用它（记着用哪份 server.py）；没登记也能跑——引擎模块自己找 server.py
       if (model.kind === 'image') { const q = engines.find((x) => x.kind === 'qwen-image'); return q ? structuredClone(q) : { id: 'qwen-image', kind: 'qwen-image', script: '', managed: false }; }

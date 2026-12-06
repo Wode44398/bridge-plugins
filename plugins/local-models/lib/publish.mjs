@@ -24,11 +24,12 @@ export function effortValue(template, id) {
   return {};
 }
 
-// 第三轮（0.3.0）：名字按模型起，菜单里另带在用那份部署的引擎——「Qwen4 35B-A3B · Strata」；换了部署名字跟着换，id 不变。
-const ENGINE_SHORT = { llamacpp: 'llama.cpp', strata: 'Strata' };
+// 第三轮（0.3.0）：名字按模型起，菜单里另带在用那份部署的引擎——「Qwen4 35B-A3B · Strata / Basalt」；换了部署名字跟着换，id 不变。
+const ENGINE_SHORT = { llamacpp: 'llama.cpp', strata: 'Strata', basalt: 'Basalt' };
 export const menuLabel = (rec) => (ENGINE_SHORT[rec?.kind] ? `${rec.label} · ${ENGINE_SHORT[rec.kind]}` : rec?.label || '');
 function visionFile(rec) {
   if (rec.kind === 'external') return true;
+  if (rec.kind === 'basalt') return rec.basalt?.hasVision !== false;
   if (rec.kind === 'strata') {
     if (rec.strata?.family || rec.strata?.model) return (rec.strata.files || []).some((f) => /识图|mmproj|vision/i.test(`${f.role} ${f.path}`));
     return !!rec.strata?.mmproj;

@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, linkSync, copyFileSync, statSync, rmSync, writeF
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import * as cli from './strata-cli.mjs';
+import * as basaltBin from './basaltbin.mjs';
+import { packDest, findExistingPack } from './api-basalt.mjs';
 import { RELEASE_OF_VARIANT, catalog } from './strata-cand.mjs';
 import { isStrata2 } from './registry.mjs';
 
@@ -403,8 +405,134 @@ export function createJobs(deps) {
     } catch { return []; }
   }
 
+  // ── 装 / 更新 Basalt ──
+  function installBasalt({ tag, hw } = {}) {
+    const has = registry.engines().some((e) => e.kind === 'basalt');
+    const steps = [
+      ['dl', tag ? `下载 Basalt ${tag}（GitHub 发布页）` : '下载 Basalt 最新版（GitHub 发布页）'],
+      ['extract', '解压引擎文件'],
+      ['venv', '创建 Python 3.12+ 虚拟环境并装依赖'],
+      ['smoke', '试运行与依赖检查'],
+    ];
+    const j = create({ kind: 'basalt-install', title: has ? `更新 Basalt${tag ? ' ' + tag : ''}` : `装 Basalt${tag ? ' ' + tag : ''}`, steps });
+    return start(j, async () => {
+      const dir = basaltBin.managedDir(deps.paths.root);
+      const binRoot = deps.paths.bin;
+      const net = deps.net?.() || {};
+      const rec = await basaltBin.install({
+        tag, dir, binRoot, net, hw, signal: j.ac.signal,
+        onStep: (ev) => {
+          if (!ev?.step) return;
+          if (ev.done) done(j, ev.step, ev.note || '');
+          else {
+            const st = S(j, ev.step);
+            if (st && st.state === 'todo') begin(j, ev.step, ev.note || '');
+            else prog(j, ev.step, ev.pct ?? null, ev.note);
+          }
+        },
+      });
+      check(j);
+      registry.upsertEngine(rec);
+      deps.publish?.(); deps.refresh?.();
+      return { version: rec.version, id: rec.id };
+    });
+  }
+
+  // ── 从 Basalt 清单装（下载单文件 .basalt → 登记 → 试加载 → 测速 → 长文找暗号）──
+  function installBasaltPack(familyK, buildK, { modelId: wantModel, launch: L } = {}) {
+    const fam = (basaltBin.catalog().families || []).find((f) => f.k === familyK);
+    const b = fam?.builds?.find((x) => x.k === buildK);
+    if (!b) throw Object.assign(new Error('Basalt 清单里没有这一份'), { status: 404 });
+    const eng = registry.engine(registry.basaltCurrent?.()) || registry.engines().find((e) => e.kind === 'basalt');
+    if (!eng) throw Object.assign(new Error('先装 Basalt 引擎'), { status: 400 });
+    const target = wantModel
+      ? registry.model(wantModel)
+      : registry.models().find((m) => Array.isArray(m.deploys) && (fam.arch || []).includes(String(m.meta?.arch || '').toLowerCase()) && !/heretic|orca|uncensored|abliterat/i.test(`${m.id} ${m.label}`));
+    const launch = {
+      ctx: Math.min(fam.ctxMax || 262_144, 262_144),
+      kv: fam.kvDefault || 'int8',
+      vision: b.vision ?? fam.vision !== false,
+      drafter: 'auto',
+      pleIo: fam.hasPle ? 'ram' : 'direct',
+      maxRunning: 0,
+      fitMaxTokens: true,
+      extra: '',
+      ...(L && typeof L === 'object' ? L : {}),
+    };
+    const steps = [
+      ['dl', `下载 ${b.file}（${b.gb} GB）`],
+      ['load', `试加载（${kL(launch.ctx)} 上下文）`],
+      ['bench', '测速'],
+    ];
+    if (launch.ctx >= 200_000) steps.push(['needle', '长文找暗号（读满约九成上下文）']);
+    const title = target ? `用 Basalt ${eng.version || ''} 跑 ${target.label}`.replace(/\s+/g, ' ') : `装 ${fam.title} · ${b.title}`;
+    const j = create({ kind: 'basalt-catalog', title, model: target?.id || null, steps });
+    return start(j, async () => {
+      const dirs = (await deps.modelDirs?.()) || [];
+      const baseDir = dirs[0] || path.join(os.homedir(), 'LocalModels');
+      const existing = findExistingPack(dirs, fam, b);
+      const dest = existing || packDest(baseDir, fam, b);
+      await downloadFile(j, 'dl', { hub: 'hf', repo: b.repo, path: b.file, dest, size: b.bytes, sha256: b.sha256 });
+      check(j);
+      let hdr = null;
+      try { hdr = basaltBin.readBasaltHeader(dest); } catch {}
+      const basaltMeta = {
+        family: fam.k, build: b.k, repo: b.repo, file: b.file,
+        hasVision: hdr ? hdr.hasVision : (b.vision ?? fam.vision !== false),
+        hasDflash2: hdr ? hdr.hasDflash2 : !!fam.hasDflash2,
+        hasMtp: hdr ? hdr.hasMtp : !!fam.hasMtp,
+        hasPle: hdr ? hdr.hasPle : !!fam.hasPle,
+        dense: !!(b.dense || fam.dense),
+        ctxMax: fam.ctxMax || 262_144,
+        kvChoices: fam.kvChoices || ['int8', 'fp16'],
+      };
+      const depSpec = {
+        id: 'basalt', kind: 'basalt', engine: eng.id, build: b.title, trial: true, userTuned: true,
+        files: { model: path.resolve(dest) }, basalt: basaltMeta, launch,
+        meta: { quant: b.title, sizeBytes: size(dest) || b.bytes, source: { hub: 'huggingface', repo: b.repo, files: [{ path: b.file, size: b.bytes, sha256: b.sha256 }], official: true } },
+      };
+      let m = target;
+      let createdNew = false;
+      let depId = '';
+      if (!m) {
+        const base = slug(fam.k);
+        const id = registry.find(base) ? `${base}-basalt` : base;
+        m = registry.upsertModel({
+          id, label: fam.title, agents: [],
+          thinking: { template: fam.template || 'none' },
+          sampling: fam.sampling || { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0 },
+          meta: { arch: (fam.arch || [])[0] || fam.k, ctxTrain: fam.ctxMax || 262_144, source: { hub: 'huggingface', repo: b.repo } },
+          deploys: [depSpec], active: 'basalt',
+        });
+        depId = m.dep || 'basalt';
+        createdNew = true;
+        j.model = m.id;
+      } else {
+        const d = registry.addDeploy(m.id, depSpec);
+        depId = d.dep;
+      }
+      deps.refresh?.();
+      try {
+        await loadDep(j, 'load', m.id, depId, '加载权重并捕获 CUDA Graph');
+        const bench = await measure(j, m.id, depId, launch);
+        await unloadIf(m.id, depId);
+        registry.patchDeploy(m.id, depId, { trial: false, meta: { bench } });
+      } catch (e) {
+        await unloadIf(m.id, depId);
+        try {
+          if (createdNew) registry.removeModel(m.id);
+          else if (registry.modelAt(m.id, depId)?.trial) registry.removeDeploy(m.id, depId);
+        } catch {}
+        deps.refresh?.();
+        throw e;
+      }
+      deps.publish?.(); deps.refresh?.();
+      return { dep: depId, model: m.id };
+    });
+  }
+
   return {
-    tryDeploy, installStrata, installCatalog, migrateAll,
+    tryDeploy, installStrata, installCatalog, migrateAll, installBasalt, installBasaltPack,
     list: () => [...jobs.values()].map(view),
     get: (id) => (jobs.has(id) ? view(jobs.get(id)) : null),
     cancel(id) { const j = jobs.get(id); if (!j || j.state !== 'run') return false; j.ac.abort(); return true; },

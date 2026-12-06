@@ -12,6 +12,7 @@ import * as Add from './add.js';
 import * as Pages from './pages.js';
 import * as Deploy from './deploy.js';
 import * as Strata from './strata.js';
+import * as Basalt from './basalt.js';
 
 const MOCK = location.protocol === 'file:' || new URLSearchParams(location.search).has('mock');
 
@@ -116,6 +117,7 @@ export function refresh() {
   Add.refresh();
   Pages.refresh();
   Strata.refresh();
+  Basalt.refresh();
   Deploy.refreshSheet();
   renderBar();
 }
@@ -233,7 +235,8 @@ function renderGpu() {
   $('[data-s="cur"]', rb).style.width = rp(ramCur);
   $('[data-s="load"]', rb).style.width = rp(ramLoad);
   $('[data-s="other"]', rb).style.width = rp((ram.usedGB || 0) - ramCur - ramLoad);
-  $('[data-v="ram"]', rb).textContent = `${(ram.usedGB || 0).toFixed(1)} / ${Math.round(rt * 10) / 10} GB${ramCur && (cm?.kind === 'strata' || /Strata/.test(cur?.depLabel || '')) ? t(' · 其中 Strata {n} GB', { n: ramCur.toFixed(1) }) : ''}`;
+  const ramEng = cm?.kind === 'basalt' || /Basalt/.test(cur?.depLabel || '') ? 'Basalt' : (cm?.kind === 'strata' || /Strata/.test(cur?.depLabel || '') ? 'Strata' : '');
+  $('[data-v="ram"]', rb).textContent = `${(ram.usedGB || 0).toFixed(1)} / ${Math.round(rt * 10) / 10} GB${ramCur && ramEng ? t(' · 其中 {e} {n} GB', { e: ramEng, n: ramCur.toFixed(1) }) : ''}`;
   renderRun();
 }
 
@@ -541,6 +544,16 @@ function renderEngines() {
     const run = Deploy.runningJob('strata-install');
     rows.push(`<div class="row click" data-act="openengine" data-id="strata" tabindex="0" role="button"><span class="row-ic">${I.cube}</span><div class="row-tx"><div class="row-t">Strata ${esc(def.version || '')}</div><div class="row-s">${t('{a} 个版本 · {b} 份部署', { a: strs.length, b: deps.length })}${old && hasNew ? t('（{n} 份还在旧版上）', { n: old }) : ''} · <span class="mono">${esc(def.dir || '')}</span></div></div>${run ? `<span class="badge">${t('正在装')}</span>` : !hasNew ? `<span class="badge">${t('有新版本')}</span>` : ''}${chev}</div>`);
   }
+  // Basalt：NVIDIA Blackwell（RTX 50 系）专用引擎
+  const bs = es.filter((e) => e.kind === 'basalt');
+  const bRun = Deploy.runningJob('basalt-install');
+  if (bs.length) {
+    const def = bs.find((e) => e.id === S.st.basaltDefault) || bs[0];
+    const bdeps = (S.st.models || []).flatMap((m) => (m.deploys || []).filter((d) => d.kind === 'basalt'));
+    rows.push(`<div class="row click" data-act="openengine" data-id="basalt" tabindex="0" role="button"><span class="row-ic">${I.bolt}</span><div class="row-tx"><div class="row-t">Basalt ${esc(def.version || '')}</div><div class="row-s">${t('{a} 个版本 · {b} 份部署', { a: bs.length, b: bdeps.length })} · <span class="mono">${esc(def.dir || '')}</span></div></div>${bRun ? `<span class="badge">${t('正在装')}</span>` : ''}${chev}</div>`);
+  } else if (S.st.basaltHw?.ok) {
+    rows.push(`<div class="row click" data-act="openengine" data-id="basalt" tabindex="0" role="button"><span class="row-ic">${I.bolt}</span><div class="row-tx"><div class="row-t">Basalt</div><div class="row-s">${t('Blackwell（RTX 50 系）专用：原生 NVFP4 与 DFlash 2，点开一键安装')}</div></div>${bRun ? `<span class="badge">${t('正在装')}</span>` : `<span class="badge">${t('可安装')}</span>`}${chev}</div>`);
+  }
   // 图像引擎（Qwen Image）：只列出来、不点开；正在装时带进度
   const imgEng = es.find((e) => e.kind === 'qwen-image');
   const ii = S.imgInstall && S.imgInstall.state === 'running' ? S.imgInstall : null;
@@ -649,14 +662,14 @@ export async function loadModel(id) {
 H.loadModel = loadModel;
 H.goModel = (id) => H.openModel(id);
 H.openEngine = (k) => Pages.openEngine(k);
-H.onJob = () => { renderEngines(); Strata.refresh(); };
+H.onJob = () => { renderEngines(); Strata.refresh(); Basalt.refresh(); };
 H.confirmUnload = confirmUnload;
 H.navSync = () => navSync();
 
 // ═══ 事件 ═══
 async function onClick(e) {
   const tg = e.target;
-  for (const h of [Deploy.onClick, Strata.onClick, Detail.onClick, Add.onClick, Pages.onClick]) if (await h(e)) return;
+  for (const h of [Deploy.onClick, Strata.onClick, Basalt.onClick, Detail.onClick, Add.onClick, Pages.onClick]) if (await h(e)) return;
   const sgBtn = tg.closest('.sg button');
   if (sgBtn && !sgBtn.disabled && sgBtn.closest('#secPolicy')) {
     const sg = sgBtn.closest('.sg');

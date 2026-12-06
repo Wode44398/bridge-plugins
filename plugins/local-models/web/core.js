@@ -63,6 +63,8 @@ export const model = (id) => S.st?.models?.find((m) => m.id === id) || null;
 export const engine = (id) => S.st?.engines?.find((e) => e.id === id) || null;
 export const llamas = () => (S.st?.engines || []).filter((e) => e.kind === 'llamacpp');
 export const curLlama = () => engine(S.st?.currentEngine) || llamas()[0] || null;
+export const basalts = () => (S.st?.engines || []).filter((e) => e.kind === 'basalt');
+export const curBasalt = () => engine(S.st?.basaltDefault) || basalts()[0] || null;
 
 // 调接口：出错弹提示条，返回 null
 export async function call(path, body) {
@@ -97,7 +99,7 @@ export const logoOf = (m) => { const k = typeof m === 'string' ? m : logoKey(m);
 export const logoCls = (m) => (LOGOS[typeof m === 'string' ? m : logoKey(m)] ? 'logo' : 'logo mono');
 export const sizeGB = (m) => gbB(m?.meta?.sizeBytes);
 export const loadSecOf = (m) => (m?.meta?.calib?.loadMs ? m.meta.calib.loadMs / 1000 : Math.max(8, sizeGB(m) * 1.9 || 30));
-export const kindName = (k) => ({ llamacpp: 'llama.cpp', strata: 'Strata', external: t('已在跑的服务'), command: t('自定义命令'), image: t('图像模型') }[k] || k);
+export const kindName = (k) => ({ llamacpp: 'llama.cpp', strata: 'Strata', basalt: 'Basalt', external: t('已在跑的服务'), command: t('自定义命令'), image: t('图像模型') }[k] || k);
 // 图像模型（Qwen Image 这类）：只给 Media Studio、没有思考 / 采样 / 测速 / 验收，去向不能勾
 export const isImage = (m) => m?.kind === 'image';
 export const OFFLOAD_NAME = { model: '按模型', sequential: '按层' };
@@ -134,6 +136,10 @@ export function metaOf(m) {
     if (L.vision) bits.push(t('识图'));
     if (L.spec === 'mtp' || Number(L.mtp) > 0) bits.push('MTP');
     if (L.spec === 'dflash') bits.push('DFlash 2');
+    if (m.kind === 'basalt' && L.drafter !== 'off') {
+      if (L.drafter === 'dflash2' || (L.drafter === 'auto' && m.basalt?.hasDflash2)) bits.push('DFlash 2');
+      else if (L.drafter === 'mtp' || (L.drafter === 'auto' && m.basalt?.hasMtp)) bits.push('MTP');
+    }
     if (m.kind === 'strata' && m.engine === 'strata' && m.meta?.ramGB) bits.push(t('专家常驻内存 {n} GB', { n: m.meta.ramGB }));
   }
   return bits.map(esc).join('<span class="sep">·</span>');

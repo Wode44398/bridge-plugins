@@ -122,6 +122,7 @@ export function createSupervisor(deps) {
     const known = lm[loadKey(rec.id, depOf(rec))] ?? lm[rec.id] ?? rec.meta?.calib?.loadMs;
     if (Number.isFinite(known) && known > 0) return known;
     if (rec.kind === 'strata') return 120_000;
+    if (rec.kind === 'basalt') return 25_000;
     if (rec.kind === 'image') return 90_000;   // Qwen Image 2.1：起 Python、读 31 GB 权重进内存，按模型卸载约一分半
     let size = rec.meta?.sizeBytes || 0;
     if (!size && rec.files?.model) { try { size = statSync(rec.files.model).size; } catch {} }
@@ -133,6 +134,10 @@ export function createSupervisor(deps) {
     if (!c) return 0;
     if (c.phase === 'on') return 100;
     if (c.phase !== 'loading') return c.pct || 0;
+    // Basalt 的 /health 直接回真实加载百分比
+    if (typeof c.handle?.loadPct === 'number' && Number.isFinite(c.handle.loadPct) && c.handle.loadPct > 0) {
+      return Math.min(99, Math.round(c.handle.loadPct));
+    }
     return Math.min(95, Math.round(((Date.now() - c.loadStart) / Math.max(1000, c.expectMs)) * 100));
   }
 
@@ -273,7 +278,8 @@ export function createSupervisor(deps) {
   async function pickPort(rec, engine) {
     const routerPort = Number(policy().routerPort) || 8090;
     const imagePorts = registry.models().filter((m) => m.kind === 'image').map((m) => m.image?.port || 8190);
-    if (rec.kind === 'llamacpp') return findFreePort(llamaPortBase, { avoid: [routerPort, 8081, ...imagePorts] });
+    if (rec.kind === 'llamacpp') return findFreePort(llamaPortBase, { avoid: [routerPort, 8081, 8082, 8083, ...imagePorts] });
+    if (rec.kind === 'basalt') return findFreePort(engine?.port || 8083, { avoid: [routerPort, 8081, 8082, ...imagePorts] });
     // 图像引擎：端口固定（默认 8190，Studio 退回自管时也用它）。被占时引擎自己判断——是同一个 home 的 server.py 就认领，别的程序才报错
     if (rec.kind === 'image') return rec.image?.port || 8190;
     const port = rec.kind === 'strata' ? (engine?.port || 8081) : rec.command?.port;
@@ -308,9 +314,9 @@ export function createSupervisor(deps) {
     log(`加载「${id}」（${rec.kind}，端口 ${port}，${whoName(who)}）`);
     let handle = null;
     try {
-      handle = await mod.start(rec, engine, { port, logFile, templatesDir: paths?.templates });
+      handle = await mod.start(rec, engine, { port, logFile, templatesDir: paths?.templates, binRoot: paths?.bin });
       cur.handle = handle;
-      ledgerAdd({ pid: handle.pid, created: handle.created || 0, ...(handle.wrapper ? { wrapper: handle.wrapper, wrapperCreated: handle.wrapperCreated || 0 } : {}), modelId: id, ...(D ? { dep: D } : {}), kind: rec.kind, port, startedAt: Date.now(), ...(handle.v2 ? { v2: true, home: handle.home } : {}) });
+      ledgerAdd({ pid: handle.pid, created: handle.created || 0, ...(handle.wrapper ? { wrapper: handle.wrapper, wrapperCreated: handle.wrapperCreated || 0 } : {}), modelId: id, ...(D ? { dep: D } : {}), kind: rec.kind, port, startedAt: Date.now(), ...(handle.v2 ? { v2: true, home: handle.home } : {}), ...(handle.kind === 'basalt' ? { dir: handle.dir || '', modelFile: handle.modelFile || '' } : {}) });
       await waitReady(rec, mod, cancel.signal);
       ledgerFix(handle, id);
       const loadMs = Date.now() - cur.loadStart;
@@ -555,15 +561,15 @@ export function createSupervisor(deps) {
     if (!pick) {
       // 每一份部署都展开成自己的视图（老版 Strata 按配置文件认、llama.cpp 按模型文件认，认的可能是不在用的那份）
       const views = models.flatMap((m) => (Array.isArray(m.deploys) ? m.deploys.map((d) => registry.modelAt(m.id, d.id)) : [m])).filter(Boolean);
-      outer: for (const kind of ['llamacpp', 'strata', 'image']) {
+      outer: for (const kind of ['llamacpp', 'strata', 'basalt', 'image']) {
         const mod = engines[kind];
         if (!mod?.running || !views.some((m) => m.kind === kind)) continue;
-        const engs = kind === 'strata' ? registry.engines().filter((x) => x.kind === 'strata') : [null];
+        const engs = (kind === 'strata' || kind === 'basalt') ? registry.engines().filter((x) => x.kind === kind) : [null];
         for (const eng of engs) {
           let list = [];
           try { list = await mod.running(eng?.channel === 'release' ? models : views, eng); } catch {}
           const known = list.find((r) => r.modelId);
-          if (known) { pick = { pid: known.pid, created: known.created, modelId: known.modelId, ...(known.dep ? { dep: known.dep } : {}), kind, port: known.port, startedAt: Date.now(), adopted: true, ...(eng?.channel === 'release' ? { v2: true, home: eng.dir } : {}) }; adopted = true; break outer; }
+          if (known) { pick = { pid: known.pid, created: known.created, modelId: known.modelId, ...(known.dep ? { dep: known.dep } : {}), kind, port: known.port, startedAt: Date.now(), adopted: true, ...(eng?.channel === 'release' ? { v2: true, home: eng.dir } : {}), ...(kind === 'basalt' ? { dir: eng?.dir || known.dir || '', modelFile: known.modelFile || '' } : {}) }; adopted = true; break outer; }
           if (kind === 'strata' && list.length && eng?.channel !== 'release') deps.notices?.set('strata-port', { level: 'warn', text: `${eng?.port || 8081} 被别的程序占着（认不出在跑哪个 Strata 打包），插件不会动它`, action: { label: '体检', open: 'doctor' } });
         }
       }
@@ -571,7 +577,7 @@ export function createSupervisor(deps) {
     if (!pick) { emit(); return snapshot(); }
     const rec = registry.modelAt(pick.modelId, pick.dep || '') || registry.model(pick.modelId);
     const mod = engines[rec.kind];
-    const handle = { pid: pick.pid, created: pick.created, ...(pick.wrapper ? { wrapper: pick.wrapper, wrapperCreated: pick.wrapperCreated } : {}), ...(pick.launcher ? { launcher: pick.launcher, launcherCreated: pick.launcherCreated || 0 } : {}), port: pick.port, kind: rec.kind, ...(pick.v2 ? { v2: true, home: pick.home, adopted: true } : {}) };
+    const handle = { pid: pick.pid, created: pick.created, ...(pick.wrapper ? { wrapper: pick.wrapper, wrapperCreated: pick.wrapperCreated } : {}), ...(pick.launcher ? { launcher: pick.launcher, launcherCreated: pick.launcherCreated || 0 } : {}), port: pick.port, kind: rec.kind, ...(pick.v2 ? { v2: true, home: pick.home, adopted: true } : {}), ...(rec.kind === 'basalt' ? { dir: pick.dir || '', modelFile: pick.modelFile || '' } : {}) };
     if (adopted) ledgerAdd({ ...pick });
     let st = await mod.ready(pick.port, { health: rec.command?.health, model: rec, handle });
     if (st && typeof st === 'object') st = 'loading';   // 加载失败的：下面 waitReady 会报出来并清掉

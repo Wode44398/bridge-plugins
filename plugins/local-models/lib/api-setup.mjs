@@ -18,6 +18,7 @@ import * as S from './sources.mjs';
 import * as L from './llamabin.mjs';
 import * as R from './recommend.mjs';
 import { readGguf, scanGguf } from './gguf.mjs';
+import { scanBasalt, readBasaltHeader } from './basaltbin.mjs';
 import { checkTemplate, guessThinking, repoFromUrl } from './template.mjs';
 import { runAcceptance } from './accept.mjs';
 import { plan as autotunePlan } from './autotune.mjs';
@@ -428,16 +429,20 @@ export async function registerSetupRoutes(ctx, deps) {
     const set = new Set(store.get('localDirs', []));
     for (const d of migratedDirs()) set.add(d);
     try { set.add(await modelDir()); } catch { /* 算不出默认目录就不加 */ }
-    for (const m of registry.models()) if (m.kind === 'llamacpp' && m.files?.model) set.add(path.dirname(path.dirname(m.files.model)));
+    for (const m of registry.records()) for (const d of m.deploys || [m]) if ((d.kind === 'llamacpp' || d.kind === 'basalt') && d.files?.model) set.add(path.dirname(path.dirname(d.files.model)));
     for (const d of [path.join(os.homedir(), 'LocalModels'), path.join(os.homedir(), '.lmstudio', 'models'), path.join(os.homedir(), '.cache', 'lm-studio', 'models')]) set.add(d);
     return [...set].filter((d) => d && existsSync(d));
   };
   route('GET', 'local/scan', async () => {
     const dirs = await localDirs();
     const files = [];
-    for (const d of dirs) for (const f of await scanGguf(d)) if (!files.some((x) => x.path === f.path)) files.push(f);
+    const bfiles = [];
+    for (const d of dirs) {
+      for (const f of await scanGguf(d)) if (!files.some((x) => x.path === f.path)) files.push(f);
+      for (const f of await scanBasalt(d)) if (!bfiles.some((x) => x.path === f.path)) bfiles.push(f);
+    }
     const all = files.map((f) => f.path);
-    const reg = new Set(registry.models().flatMap((m) => Object.values(m.files || {})).map((p) => path.resolve(p).toLowerCase()));
+    const reg = new Set(registry.records().flatMap((m) => (m.deploys || [m]).flatMap((d) => Object.values(d.files || {}))).map((p) => path.resolve(p).toLowerCase()));
     const items = [];
     for (const f of files) {
       if (S.accRole(path.basename(f.path)) || /[\\/](mtp|dflash)[\\/]/i.test(f.path)) continue; // 配件挂在主模型下面，不单列
@@ -445,6 +450,11 @@ export async function registerSetupRoutes(ctx, deps) {
       let arch = null;
       if (items.length < 60) { try { arch = (await readGguf(f.path)).arch; } catch { /* 读不了的照样列 */ } }
       items.push({ path: f.path, gb: +(f.bytes / 1e9).toFixed(2), registered: reg.has(path.resolve(f.path).toLowerCase()), ...(arch ? { arch } : {}), acc: Object.fromEntries(Object.entries(acc).filter(([, v]) => v)) });
+    }
+    for (const f of bfiles) {
+      let arch = 'basalt';
+      try { const h = readBasaltHeader(f.path); arch = h.family || h.arch || 'basalt'; } catch {}
+      items.push({ path: f.path, kind: 'basalt', gb: +(f.bytes / 1e9).toFixed(2), registered: reg.has(path.resolve(f.path).toLowerCase()), arch: `Basalt · ${arch}` });
     }
     return { dirs, items };
   });

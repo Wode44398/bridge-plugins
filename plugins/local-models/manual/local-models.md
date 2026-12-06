@@ -1,6 +1,6 @@
 # 本机模型插件（local-models）
 
-在服务器电脑的显卡上跑开源模型（llama.cpp、Strata，或已在跑的 Ollama / LM Studio），以「本机模型」这一个模型服务发布给 Claude、dimensio、Codex。同一时间一张卡只加载一个模型；agent 请求一个没加载的模型时插件自动加载（排队、等在途请求做完再换）。只有服务器主机能管理。
+在服务器电脑的显卡上跑开源模型（llama.cpp、Strata、Basalt，或已在跑的 Ollama / LM Studio），以「本机模型」这一个模型服务发布给 Claude、dimensio、Codex。同一时间一张卡只加载一个模型；agent 请求一个没加载的模型时插件自动加载（排队、等在途请求做完再换）。只有服务器主机能管理。
 
 模型和引擎是分开的（0.3.0 起）：一个模型（一套权重）可以有几份**部署**（引擎 + 用哪档文件 + 启动参数 + 实测），同一时间用其中一份。agent 菜单里的名字是「模型名 · 引擎」，如「Qwen4 35B-A3B · Strata」；换部署名字跟着变，老会话照样按模型 id 找到它。
 
@@ -17,7 +17,12 @@
 - 改过的权重（Heretic 这类微调版：Strata 按大小认作某一档，但文件名和内容都不是它清单里那份）：在同一层另起「<文件夹名>-Strata」，把文件硬链接成清单里的名字（不另占空间），带自己的名字单独起一份 Strata 配置，引擎视图也准备在那个文件夹里（多占约 24 GB）——不和官方那份共用准备文件，否则会悄悄跑成官方权重。第一次经 `strata install` 装成一份「自定义」（核一遍 sha256 并提示「不是发布的那份、按原样用」，属正常），之后按它的自定义 id 和自己的名字起，不和官方那份共用启动配置。Strata 0.2.28 对自定义版本不开 MTP 草稿层（它按型号名判断能不能开，不认自定义名），插件按官方那份的起法经 `--set` 直接交给引擎（`--mtp <文件旁边的 mtp-rt> --spec 3 --spec-min-p 0.5`；部署的 MTP 设成关就不加），速度和官方那份持平。`POST models/bench { id, dep }` 可单独给某一份部署测速。
 - Strata 只认它清单里的模型和文件（按大小 / sha256 认）：Qwen4 35B-A3B 的 UD-Q4_K_M 它不认、UD-Q4_K_XL 认，所以试的时候会补下不同的那一片，相同的几片和 llama.cpp 那份共用。
 - Strata 页（引擎区那一行点进去）：本机装了几个版本（以前用源码 setup.py 装的旧版走端口 8081，位置记在 `%APPDATA%\Strata\settings.json` 的 `installs`；官方发行版装在 `%LOCALAPPDATA%\Strata`、端口 8082）、新加的部署用哪个版本、查更新、Strata 自己的模型清单。旧版上的部署**不会自动迁**：「迁到新版」是在新版上各试一份，试好了用户自己改用，旧版留着直到用户删。
-- 部署可以用 `模型id@部署id` 单独指名（如 `qwen3.8-flash-next@nvfp4`）；只写模型 id 就用它在用的那份。
+- **Basalt 引擎（0.4.0 起，NVIDIA Blackwell / RTX 50 系 `sm_120` 专用）**：原生 NVFP4 量化、连续批处理（`--max-running`，已替代旧 `--batch` / `--slots`）与 DFlash 2 块级投机解码，单文件 `.basalt` v2 内置权重、分词、识图投影与草稿头，不与 GGUF 共用文件。装在 `<数据根>/plugin-data/local-models/bin/basalt/<tag>/`（含独立 `.venv`），默认端口 8083（被占顺延），与 llama.cpp / Strata 共用同一张显卡槽。支持：
+  - 引擎页查新、一键安装/升级（`GET engines/basalt`、`POST engines/basalt/check|install|select`）与多版本并存；
+  - 从内置官方清单（`jesdga/*`，Hugging Face）下载 `.basalt` 并自动试加载、测速、长文找暗号（`POST basalt/install`）；
+  - 在「添加模型 › 本机文件」中识别任意本地 `.basalt` 文件（含 Heretic 等社区无审查包），新建为独立模型或挂到已有模型下作为一份新部署（`POST basalt/probe`、`POST basalt/add-local`）；插件不自动给无审查模型推荐官方审查包。
+  - 思考参数由插件自动适配：将 `chat_template_kwargs.preserve_thinking` 映射为 `preserve_reasoning`，同步写顶层 `reasoning_effort`（关=`none`），流式补 `include_usage: true`；`/health` 加载期间返回 HTTP 200 + `loaded: false, percent: N`，插件按 `loaded === true` 判就绪并实时汇报百分比。
+- 部署可以用 `模型id@部署id` 单独指名（如 `qwen3.8-flash-next@nvfp4`、`qwen4-35b-a3b@basalt`）；只写模型 id 就用它在用的那份。
 
 ## 看状态
 
@@ -48,7 +53,7 @@
 
 ## 页面接口（给页面用，只给服务器主机；agent 一般不直接调）
 
-都在 `/api/plugin/local-models/` 下：`GET doctor`（`?quick=1` 跳过测速）、`GET recommend`、`GET sources/search?hub=ms|hf&q=`、`GET sources/repo?hub=&repo=`、`POST downloads/start|cancel|retry|finish`、`GET downloads`、`GET local/scan`、`POST local/probe|dirs`、`POST engines/llamacpp/check|install`、`GET quickstart`、`POST quickstart/start|cancel`、`POST models/accept`、`POST models/template`；部署与 Strata：`POST deploys/switch|remove|try`、`GET jobs`、`POST jobs/cancel`、`GET engines/strata`、`POST engines/strata/check|install|select|clean|migrate`、`GET strata/plan`、`POST strata/install`；运行时的（加载、卸载、改参数、去向、测速、显存估算）见同一前缀下的 `state`、`load`、`models/*`、`estimate`。图像模型的安装与登记：`GET image/install`、`POST image/install|image/install/cancel|image/register`。
+都在 `/api/plugin/local-models/` 下：`GET doctor`（`?quick=1` 跳过测速）、`GET recommend`、`GET sources/search?hub=ms|hf&q=`、`GET sources/repo?hub=&repo=`、`POST downloads/start|cancel|retry|finish`、`GET downloads`、`GET local/scan`、`POST local/probe|dirs`、`POST engines/llamacpp/check|install`、`GET quickstart`、`POST quickstart/start|cancel`、`POST models/accept`、`POST models/template`；部署与 Strata：`POST deploys/switch|remove|try`、`GET jobs`、`POST jobs/cancel`、`GET engines/strata`、`POST engines/strata/check|install|select|clean|migrate`、`GET strata/plan`、`POST strata/install`；Basalt：`GET engines/basalt`、`POST engines/basalt/check|install|select`、`POST basalt/install|probe|add-local`；运行时的（加载、卸载、改参数、去向、测速、显存估算）见同一前缀下的 `state`、`load`、`models/*`、`estimate`。图像模型的安装与登记：`GET image/install`、`POST image/install|image/install/cancel|image/register`。
 
 图像模型（Qwen Image 2.1）给 Media Studio 用：插件另发布一个「本机模型 · 图像」服务接管 Studio 的本机图像模型，Studio 经插件路由的 `/image/qwen-image-2.1-local/health|generate` 出图，按需加载、和文本模型排队换显卡都归插件。插件没开时 Studio 照旧自己起同一个目录里的服务。
 

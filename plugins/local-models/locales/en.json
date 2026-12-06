@@ -1,6 +1,6 @@
 {
   "name": "Local models",
-  "description": "Run open-weight models on this server's GPU (llama.cpp, Strata, or a service that is already running such as Ollama / LM Studio) for Claude, dimensio and Codex. One model per GPU at a time: it loads when an agent needs it, switches after in-flight requests finish, and unloads after it sits idle. Server owner only.",
+  "description": "Run open-weight models on this server's GPU (llama.cpp, Strata, Basalt, or a service that is already running such as Ollama / LM Studio) for Claude, dimensio and Codex. One model per GPU at a time: it loads when an agent needs it, switches after in-flight requests finish, and unloads after it sits idle. Server owner only.",
   "ui": {
     "panel": { "title": "Local models" }
   },

@@ -3,6 +3,7 @@ import { t, joinList } from './i18n.js';
 import { $, $$, esc, I, chev, gb, hm, fmtGB, sizeL, icon } from './util.js';
 import { S, H, root, model, engine, llamas, curLlama, call, agList, toast, push, topPage, placeThumbs } from './core.js';
 import { openStrata } from './strata.js';
+import { openBasalt } from './basalt.js';
 
 // ═══ 帮我装好 ═══
 const QS_STEPS = [
@@ -186,6 +187,9 @@ export function openEngine(kind) {
   if (kind === 'llamacpp') {
     const pg = push('engine:llamacpp', llamaHTML());
     pg.dataset.title = 'llama.cpp';
+  } else if (kind === 'basalt') {
+    openBasalt();
+    return;
   } else {
     // Strata 页（strata.js）：版本、更新、它能跑的模型、占的硬盘
     openStrata();

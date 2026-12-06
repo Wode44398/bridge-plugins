@@ -22,6 +22,7 @@ import { createStateFile, readJson } from './lib/store.mjs';
 import { createRegistry } from './lib/registry.mjs';
 import * as llamacpp from './lib/engines/llamacpp.mjs';
 import * as strata from './lib/engines/strata-any.mjs';
+import * as basalt from './lib/engines/basalt.mjs';
 import * as command from './lib/engines/command.mjs';
 import * as external from './lib/engines/external.mjs';
 import * as qwenImage from './lib/engines/qwen-image.mjs';
@@ -33,10 +34,12 @@ import { migrate, backfill, migrateLocalImage, migrateDeploys, detectStrata, REL
 import { registerApi, registerSetup, strataEstimate, imageCanDelete } from './lib/api.mjs';
 import { registerImageApi } from './lib/api-image.mjs';
 import { registerDeployApi } from './lib/api-deploys.mjs';
+import { registerBasaltApi, basaltCandidateFor } from './lib/api-basalt.mjs';
+import * as basaltBin from './lib/basaltbin.mjs';
 import * as cli from './lib/strata-cli.mjs';
 import { createCandidates } from './lib/strata-cand.mjs';
 import { createJobs } from './lib/jobs.mjs';
-import { engineLabel, engineShort, depFiles, spdOf, sharedInodes, fileInode, strata2Estimate } from './lib/deploys.mjs';
+import { engineLabel, engineShort, depFiles, spdOf, sharedInodes, fileInode, strata2Estimate, basaltEstimate } from './lib/deploys.mjs';
 import { isStrata2 } from './lib/registry.mjs';
 import { run as runCmd } from './lib/proc.mjs';
 
@@ -59,7 +62,7 @@ export async function loadC2(log) {
  */
 export function cleanAction(a) {
   if (!a || typeof a !== 'object') return null;
-  const open = typeof a.open === 'string' && /^(model:[a-z0-9][a-z0-9._-]{0,63}|engine:(llamacpp|strata)|doctor|add)$/.test(a.open) ? a.open : '';
+  const open = typeof a.open === 'string' && /^(model:[a-z0-9][a-z0-9._-]{0,63}|engine:(llamacpp|strata|basalt)|doctor|add)$/.test(a.open) ? a.open : '';
   const call = typeof a.call === 'string' && /^[a-z0-9][a-z0-9/_-]{0,79}$/.test(a.call) ? a.call : '';
   if (!open && !call) return null;
   return {
@@ -107,6 +110,8 @@ export async function apply(ctx) {
   const detectRelease = async (o = {}) => { try { return await detectStrata({ registry, cli, run: runCmd, ...o }); } catch (e) { ctx.warn('认新版 Strata 出错：' + (e?.message || e)); return registry.engine(RELEASE_ENGINE_ID); } };
   await detectRelease();
   const releaseEngine = () => registry.engine(RELEASE_ENGINE_ID);
+  // 扫描托管目录与常见位置里已装好的 Basalt（自动补登记）
+  try { await basaltBin.detectBasalt({ registry, dataDir: paths.root, binRoot: paths.bin }); } catch (e) { ctx.warn('认 Basalt 出错：' + (e?.message || e)); }
   // 候选与任务在后面建好（要用调度、测速）；在那之前的推送不用它们
   let candidates = null;
   let jobs = null;
@@ -173,6 +178,28 @@ export async function apply(ctx) {
   };
   const gpuSwr = swr(() => c2.vram.gpuInfo(), 5000);
   const gpu = async () => (c2.vram?.gpuInfo ? (await gpuSwr()) || null : null);
+  const nvSwr = swr(async () => {
+    try {
+      const nv = await c2.vram?.nvidiaGpus?.();
+      if (nv?.length) return { ...nv[0], vendor: 'nvidia' };
+    } catch {}
+    const g0 = await gpu();
+    return g0 ? { name: g0.name, totalMiB: g0.totalMiB, vendor: /nvidia|geforce|rtx|blackwell|gb10/i.test(g0.name || '') || g0.backend === 'cuda' ? 'nvidia' : 'other', cc: g0.cc ?? null, cuda: g0.cuda ?? null } : null;
+  }, 60_000);
+  const modelDirs = async () => {
+    const out = [];
+    const add = (d) => { if (d && existsSync(d) && !out.includes(d)) out.push(d); };
+    const cfgDir = String(policy().modelDir || '').trim();
+    if (cfgDir) out.push(cfgDir);
+    const { dirname } = await import('node:path');
+    for (const m of registry.models()) for (const d of m.deploys || [m]) {
+      if (d.files?.model) add(dirname(dirname(d.files.model)));
+    }
+    if (c2.hw?.defaultModelDir) {
+      try { const r = await c2.hw.defaultModelDir({ configured: cfgDir, dataDir: paths.root, migrated: out }); if (r?.dir && !out.includes(r.dir)) out.push(r.dir); } catch {}
+    }
+    return out;
+  };
   // 在跑模型的显存（C2 的 vram.processVram）与内存（进程工作集；Strata 记在 strata.exe 名下，读不到按 meta.ramGB 估）。10 秒内不重读
   let measuredAt = 0;
   const measure = async ({ force } = {}) => {
@@ -190,6 +217,9 @@ export async function apply(ctx) {
         const rows = await proc.procsByName(['strata.exe']);
         pid = rows.find((r) => v2 === String(r.cmdline || '').toLowerCase().includes(home))?.pid || pid;
       } catch {}
+    } else if (cur.kind === 'basalt') {
+      // basalt serve 会经 Python 拉起真正的 basalt.exe 引擎子进程
+      try { pid = (await basalt.enginePidOf(cur.handle)) || pid; } catch {}
     }
     const out = {};
     if (c2.vram?.processVram) { try { Object.assign(out, (await c2.vram.processVram(pid)) || {}); } catch {} }
@@ -207,7 +237,7 @@ export async function apply(ctx) {
   try { c2.vram?.configureVram?.({ saveCalib: (id, calib) => { if (!registry.model(id)) return; const c = supervisor.current(); if (c && c.id === id) registry.patchDeploy(id, c.dep || '', { meta: { calib } }); else registry.patchModel(id, { meta: { calib } }); } }); } catch {}
 
   const supervisor = createSupervisor({
-    registry, engines: { llamacpp, strata, command, external, image: qwenImage }, state, paths, policy, downloading,
+    registry, engines: { llamacpp, strata, basalt, command, external, image: qwenImage }, state, paths, policy, downloading,
     // llama-server 从 8080 起找空端口；联调的测试实例用 LM_LLAMA_PORT_BASE 挪开（8080 是以前 dimensio 本机模型的端口，别让测试引擎占了）
     llamaPortBase: Number(process.env.LM_LLAMA_PORT_BASE) || undefined,
     onChange: () => broadcastSoon(),
@@ -229,6 +259,10 @@ export async function apply(ctx) {
           // Strata：显存是专家缓存吃满的，量到多少记多少；新版第一次起来记下它的 launch profile（之后认在跑的、找准备出来的文件用）
           if (m?.dedicatedMiB != null) patch.calib = { vramMiB: m.dedicatedMiB, ctx: model.launch?.ctx, kv: model.launch?.kv, vision: !!model.launch?.vision, loadMs, at: Date.now() };
           if (handle?.profile && isStrata2(model.strata) && model.strata.profile !== handle.profile) { try { registry.patchDeploy(model.id, model.dep || '', { strata: { ...model.strata, profile: handle.profile } }); } catch {} }
+          return Object.keys(patch).length ? { metaPatch: patch } : null;
+        }
+        if (model.kind === 'basalt') {
+          if (m?.dedicatedMiB != null) patch.calib = { vramMiB: m.dedicatedMiB, ctx: model.launch?.ctx, kv: model.launch?.kv, vision: !!model.launch?.vision, loadMs, at: Date.now() };
           return Object.keys(patch).length ? { metaPatch: patch } : null;
         }
         if (m && c2.vram?.calibrate) { try { await c2.vram.calibrate(model.id, model.launch, { dedicatedMiB: m.dedicatedMiB, sharedMiB: m.sharedMiB, loadMs }); } catch {} }
@@ -283,6 +317,7 @@ export async function apply(ctx) {
   async function estOf(m) {
     if (m.kind === 'strata' && isStrata2(m.strata)) return { total: null, ramGB: strata2Estimate(m, m.launch).ram.needGB };
     if (m.kind === 'strata') return { total: null, ramGB: strataEstimate(m, m.launch).ram.needGB };   // Strata 的显存由专家缓存吃满，看内存
+    if (m.kind === 'basalt') { const be = basaltEstimate(m, m.launch); return { total: be.total, ramGB: be.ram.needGB }; }
     if (m.kind === 'image') return { total: m.meta?.calib?.vramMiB ?? null };                         // 图像模型：加载后量到的
     if (!c2.vram?.estimate || m.kind === 'external' || m.kind === 'command') return null;
     const k = m.id + JSON.stringify(m.launch) + JSON.stringify(m.files);
@@ -294,7 +329,7 @@ export async function apply(ctx) {
     return v;
   }
   // ModelView：记录 + 状态（on / loading / off / missing / downloading / pending）+ 缺的文件 + 文件清单 + 显存估算
-  const ENGINE_MODS = { llamacpp, strata, command, external, image: qwenImage };
+  const ENGINE_MODS = { llamacpp, strata, basalt, command, external, image: qwenImage };
   // 一份部署的页面视图：引擎名、对比表的数、在不在用
   async function depViews(m, gpuAvail) {
     const views = m.deploys.map((d) => registry.modelAt(m.id, d.id)).filter(Boolean);
@@ -307,6 +342,7 @@ export async function apply(ctx) {
       return {
         id: d.id, kind: d.kind, engine: d.engine, build: d.build || v.meta?.quant || '', launch: d.launch, userTuned: d.userTuned, ...(d.trial ? { trial: true } : {}),
         ...(d.strata ? { strata: isStrata2(d.strata) ? { family: d.strata.family, model: d.strata.model, ...(d.strata.modelPath ? { modelPath: d.strata.modelPath } : {}) } : { variant: d.strata.variant } } : {}),
+        ...(d.basalt ? { basalt: d.basalt } : {}),
         active: d.id === m.active, label: engineLabel(v, registry), short: engineShort(v),
         spd: spdOf(v, { files: files[i], shared, loadMs: lm[`${m.id}@${d.id}`] ?? (d.id === m.active ? lm[m.id] : null), llamaMax }),
         ...(v.meta?.bench ? { bench: v.meta.bench } : {}),
@@ -334,11 +370,17 @@ export async function apply(ctx) {
     try { fileList = ENGINE_MODS[m.kind]?.fileList?.(m, registry.engineFor(m), { templatesDir: paths.templates }) || []; } catch {}
     const meta = m.kind === 'strata' && m.meta?.ramGB == null && STRATA_RAM_GB[m.strata?.variant] ? { ...m.meta, ramGB: STRATA_RAM_GB[m.strata.variant] } : m.meta;
     let deploys = null;
+    let tryBasalt = null;
     if (Array.isArray(m.deploys)) {
       let avail = null;
       try { const g = await gpu(); if (g?.totalMiB) avail = g.totalMiB - Math.max(0, (g.usedMiB || 0) - (supervisor.snapshot().current?.selfMiB || 0)); } catch {}
       const dv = await depViews(m, avail);
       deploys = dv.list;
+      try {
+        const hw = await nvSwr();
+        const dirs = await modelDirs();
+        tryBasalt = basaltCandidateFor(m, { registry, hw, modelDirs: dirs, availMiB: avail });
+      } catch {}
       // 文件一节：和别的部署共用的那几个文件标上「和 X 那份共用」
       const others = dv.list.filter((d) => !d.active);
       fileList = fileList.map((f) => {
@@ -351,7 +393,7 @@ export async function apply(ctx) {
     return {
       ...m, meta,
       ...(m.external?.apiKey ? { external: { ...m.external, apiKey: '••••' } } : {}),
-      ...(deploys ? { deploys, engineLabel: engineLabel(m, registry), tryOn: candidates?.view(m.id) || null } : {}),
+      ...(deploys ? { deploys, engineLabel: engineLabel(m, registry), tryOn: candidates?.view(m.id) || null, ...(tryBasalt ? { tryBasalt } : {}) } : {}),
       state: stateName, missing, fileList,
       ...(m.kind === 'image' ? { canDeleteFiles: imageCanDelete(m) } : {}),   // 插件自己装的才能连文件删（迁移来的是 Studio 原来的目录）
       ...(dl ? { download: { id: dl.id, pct: dl.pct ?? 0 } } : {}),   // pct 0–100
@@ -359,10 +401,10 @@ export async function apply(ctx) {
     };
   }
   // 页面显示的「借了系统内存」：按 autotune 的基线口径算（C2 不在就按 650 MiB 基线 + 300 MiB 余量）
-  // Strata 不算：它的专家权重本来就常驻系统内存（约 50 GB 锁页内存，WDDM 记成显卡共享占用），那是设计如此、不是溢出
+  // Strata / Basalt 不算：它们的专家权重 / PLE 表常驻锁页系统内存（WDDM 记成显卡共享占用），那是设计如此、不是溢出
   const spillOf = (cur) => {
     const m = registry.model(cur.id);
-    if ((m?.kind || cur.kind) === 'strata') return 0;
+    if (['strata', 'basalt'].includes(m?.kind || cur.kind)) return 0;
     if (c2.autotune?.spillOf) return c2.autotune.spillOf(m, cur.sharedMiB);
     const base = m?.meta?.autotune?.baseSharedMiB ?? 650;
     return cur.sharedMiB > base + 300 ? Math.round(cur.sharedMiB - base) : 0;
@@ -396,6 +438,8 @@ export async function apply(ctx) {
       engines: registry.engines(),
       currentEngine: registry.currentEngine(),
       strataDefault: registry.strataCurrent(),
+      basaltDefault: registry.basaltCurrent?.() || '',
+      basaltHw: basaltBin.checkBlackwell((await nvSwr().catch(() => null)) || {}),
       downloads: downloads(),
       router: { url: router.url, port: router.port, keyTail: key().slice(-4) },
       today: reqlog.today(),
@@ -476,6 +520,7 @@ export async function apply(ctx) {
   ctx.onDispose(() => candidates.dispose());
   jobs = createJobs({
     registry, supervisor, candidates, releaseEngine, detectRelease, bench, needle,
+    paths, net: () => setup.net?.() || {}, modelDirs,
     emit: (type, payload) => { try { ctx.bus.toPage(type, payload); } catch {} },
     log: (m) => ctx.log(m),
     dl: () => setup.dl || null,
@@ -504,6 +549,7 @@ export async function apply(ctx) {
   const api = registerApi(ctx, deps);
   deps.route = api.route;          // C2 用同一个包装登记接口（只给主机、读 JSON 体、出错回 { error }）
   try { registerDeployApi(ctx, deps); } catch (e) { ctx.warn('挂部署接口出错：' + (e?.message || e)); }
+  try { registerBasaltApi(ctx, deps); } catch (e) { ctx.warn('挂 Basalt 接口出错：' + (e?.message || e)); }
   await registerSetup(ctx, deps);
   // 图像模型的安装 / 登记（第二轮契约 3.7）
   try { registerImageApi(ctx, { ...deps, dataRoot: ctx.runtime?.dataRoot || '', afterRegister: syncImageEngine }); } catch (e) { ctx.warn('挂图像模型接口出错：' + (e?.message || e)); }

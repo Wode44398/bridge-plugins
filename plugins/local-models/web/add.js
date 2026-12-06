@@ -1,12 +1,13 @@
-// 添加模型：五个来源（下载 / 本机文件 / Strata 清单 / 已在跑的服务 / 图像模型）。
+// 添加模型：六个来源（下载 / 本机文件 / Strata 清单 / Basalt 清单 / 已在跑的服务 / 图像模型）。
 // 图像模型：列出 Qwen Image 2.1，装好的「登记」、没装的「安装」（Windows）或照着做的说明（别的系统）；安装进度与日志尾巴照下载的样子画。
 // 下载流程：搜 → 挑量化和配件 → 下载（关窗转后台）→ 识别 → 起名、参数、去向 → 保存或保存并加载试试。
 import { t, lang } from './i18n.js';
 import { $, $$, esc, I, chev, gb, sum, ctxL, fmtGB, sizeL, basename, dur } from './util.js';
 import { LOGOS } from './logos.js';
-import { S, H, api, root, model, llamas, curLlama, call, AG, agName, agList, agImg, logoKey, logoOf, logoCls, isImage, seg, placeThumbs, setSeg, toast } from './core.js';
+import { S, H, api, root, model, llamas, curLlama, basalts, curBasalt, call, AG, agName, agList, agImg, logoKey, logoOf, logoCls, isImage, seg, placeThumbs, setSeg, toast } from './core.js';
 import { paintEst } from './detail.js';
 import { catalogHTML } from './strata.js';
+import { catalogHTML as basaltCatalogHTML } from './basalt.js';
 
 let A = null;
 const bg = new Map();   // 转到后台的下载：下载 id → { label, modelId, quant, acc, repo }
@@ -14,8 +15,9 @@ export const isOpen = () => !!A;
 
 const SRC = () => [
   { k: 'hub', b: t('下载'), s: 'ModelScope / Hugging Face', ico: `${LOGOS['modelscope-color']}${LOGOS['huggingface-color']}` },
-  { k: 'local', b: t('本机文件'), s: t('电脑上已有的 .gguf'), ico: I.folder },
+  { k: 'local', b: t('本机文件'), s: t('已有的 .gguf / .basalt'), ico: I.folder },
   ...((S.st.engines || []).some((e) => e.kind === 'strata') ? [{ k: 'strata', b: 'Strata', s: t('它清单里的模型'), ico: I.cube }] : []),
+  ...((S.st.engines || []).some((e) => e.kind === 'basalt') || S.st.basaltHw?.ok ? [{ k: 'basalt', b: 'Basalt', s: t('50 系 NVFP4 包'), ico: I.bolt }] : []),
   { k: 'ep', b: t('已在跑的服务'), s: t('Ollama、vLLM、局域网'), ico: I.server },
   { k: 'image', b: t('图像模型'), s: t('给 Media Studio 出图'), ico: I.image },
 ];
@@ -78,6 +80,7 @@ function loadTab() {
   if (A.tab === 'local' && !A.scan) { A.scan = 'loading'; call('local/scan').then((r) => { if (A) { A.scan = r || { dirs: [], items: [] }; render(); } }); }
   if (A.tab === 'image' && !A.img) loadImg();
   if (A.tab === 'strata' && !A.sinfo) { A.sinfo = 'loading'; call('engines/strata').then((r) => { if (A) { A.sinfo = r || { catalog: [] }; render(); } }); }
+  if (A.tab === 'basalt' && !A.binfo) { A.binfo = 'loading'; call('engines/basalt').then((r) => { if (A) { A.binfo = r || { catalog: [] }; render(); } }); }
 }
 
 // ═══ 画 ═══
@@ -148,6 +151,30 @@ function render() {
     const cur = S.st.current;
     const busy = cur && cur.phase === 'on' ? model(cur.id) : null;
     foot = `<span class="tx">${busy ? t('试加载会先卸载在跑的 {name}', { name: esc(busy.label) }) : ''}</span><button type="button" class="btn" data-act="saveadd">${t('保存')}</button><button type="button" class="btn pri" data-act="saveaddload">${t('保存并加载试试')}</button>`;
+  } else if (A.step === 'bconf') {
+    const bc = A.bconf;
+    const inf = bc.info || {};
+    const hasEng = basalts().length > 0;
+    const ms = bc.models || [];
+    const targetOpts = `<option value="">${esc(t('新建为独立模型'))}</option>` + ms.map((m) => `<option value="${esc(m.id)}"${bc.modelId === m.id ? ' selected' : ''}>${esc(t('挂到「{name}」下作为新部署', { name: m.label }))}</option>`).join('');
+    head = `${back}<h3>${esc(bc.label || basename(bc.path))}</h3>${x}`;
+    body = `${inf.truncated ? `<div class="note warn">${t('警告：文件不完整（{a} / {b} GB），可能还没下完。', { a: (inf.sizeBytes / 1e9).toFixed(2), b: (inf.expectedBytes / 1e9).toFixed(2) })}</div>` : ''}
+      <div class="lab">${t('认出来的（读 .basalt v2 文件头）')}</div>
+      <div class="detect">
+        <div>${t('家族 / 架构')}</div><div>${esc([inf.family || inf.arch, inf.build].filter(Boolean).join(' · ') || '—')}</div>
+        <div>${t('大小')}</div><div>${sizeL((inf.sizeBytes || 0) / 1e9)}</div>
+        <div>${t('上下文上限')}</div><div>${inf.ctxMax >= 1048576 ? '1M' : ctxL(inf.ctxMax || 262144)}</div>
+        <div>${t('内置识图')}</div><div class="y">${inf.hasVision ? `${I.okc}${t('有（--vision dynamic）')}` : t('没有')}</div>
+        <div>${t('内置草稿头')}</div><div class="y">${inf.hasDflash2 && inf.hasMtp ? `${I.okc}DFlash 2 + MTP` : inf.hasDflash2 ? `${I.okc}DFlash 2` : inf.hasMtp ? `${I.okc}MTP` : t('包默认')}</div>
+        <div>${t('引擎')}</div><div>${hasEng ? `Basalt ${esc(curBasalt()?.version || '')}` : `<span class="warn-t">${t('还没装 Basalt')}</span>`}</div>
+      </div>
+      <div class="lab">${t('登记方式')}</div>
+      <div class="srch"><select class="inp" data-in="btarget" aria-label="${esc(t('归属模型'))}" style="width:100%">${targetOpts}</select></div>
+      ${bc.modelId ? `<p class="sec-foot">${t('作为该模型的一份新部署挂进去，原来的 llama.cpp / Strata 部署保留不动，随时切换。')}</p>` : `
+      <div class="lab">${t('名字')}</div>
+      <div class="names"><input class="inp" data-bcf="label" value="${esc(bc.label)}" aria-label="${esc(t('显示名'))}" placeholder="${esc(t('显示名'))}"><input class="inp mono" data-bcf="id" value="${esc(bc.id)}" aria-label="${esc(t('对外的名字'))}" placeholder="${esc(t('对外的名字'))}" spellcheck="false"></div>`}
+      ${hasEng ? '' : `<div class="note warn" style="margin-top:12px">${t('请先在首页「引擎 › Basalt」里装好 Basalt 再登记。')}</div>`}`;
+    foot = `<span class="tx"></span><button type="button" class="btn" data-act="savebasalt"${!hasEng || inf.truncated ? ' disabled' : ''}>${t('保存')}</button><button type="button" class="btn pri" data-act="savebasaltuse"${!hasEng || inf.truncated ? ' disabled' : ''}>${bc.modelId ? t('保存并改用这份') : t('保存并加载试试')}</button>`;
   } else if (A.step === 'epsel') {
     head = `${back}<h3 class="mono sh-repo">${esc(A.epUrl)}</h3>${x}`;
     const one = A.ep.models.length === 1;
@@ -186,9 +213,9 @@ function tabBody() {
     return `<div class="lab">${t('扫过的目录')}</div>
       <div class="res">${(sc.dirs || []).map((d) => `<div class="res-row static"><span class="logo sm mono">${I.folder}</span><span class="res-tx"><span class="res-n mono">${esc(d)}</span></span><button type="button" class="tbtn" data-act="rmdir" data-dir="${esc(d)}" aria-label="${esc(t('不再扫这个目录'))}">${I.x}</button></div>`).join('') || `<div class="res-row static"><span class="res-tx"><span class="res-s">${t('还没有目录')}</span></span></div>`}</div>
       ${fresh.length ? `<div class="lab">${t('没登记的模型')}</div><div class="res">${fresh.map((f) => `<div class="res-row static"><span class="logo sm mono">${I.cube}</span><span class="res-tx"><span class="res-n mono" title="${esc(f.path)}">${esc(basename(f.path))}</span><span class="res-s">${esc([f.arch, f.gb ? sizeL(f.gb) : ''].filter(Boolean).join(' · '))}</span></span><button type="button" class="btn sm" data-act="probe" data-path="${esc(f.path)}">${t('登记')}</button></div>`).join('')}</div>`
-      : `<div class="note" style="margin-top:10px">${reg.length ? t('没找到没登记的模型（{n} 个都已登记）。识图模块、草稿模型这类配件会挂在对应模型下面，不单独列。', { n: reg.length }) : t('这些目录里没有 .gguf 文件。')}</div>`}
-      <div class="lab">${t('或者贴一个 .gguf 的路径')}</div>
-      <div class="srch"><input class="inp mono" data-in="path" placeholder="D:\\Models\\xxx.gguf" value="${esc(A.path)}" spellcheck="false" aria-label="${esc(t('文件路径'))}"><button type="button" class="btn" data-act="probepath"${A.path ? '' : ' disabled'}>${t('识别')}</button></div>
+      : `<div class="note" style="margin-top:10px">${reg.length ? t('没找到没登记的模型（{n} 个都已登记）。识图模块、草稿模型这类配件会挂在对应模型下面，不单独列。', { n: reg.length }) : t('这些目录里没有 .gguf 或 .basalt 文件。')}</div>`}
+      <div class="lab">${t('或者贴一个 .gguf / .basalt 的路径')}</div>
+      <div class="srch"><input class="inp mono" data-in="path" placeholder="E:\\LLM\\models\\xxx.basalt" value="${esc(A.path)}" spellcheck="false" aria-label="${esc(t('文件路径'))}"><button type="button" class="btn" data-act="probepath"${A.path ? '' : ' disabled'}>${t('识别')}</button></div>
       ${A.probeErr ? `<div class="note warn">${esc(A.probeErr)}</div>` : ''}
       ${A.addDir ? `<div class="lab">${t('加一个要扫的目录')}</div><div class="srch"><input class="inp mono" data-in="newdir" placeholder="D:\\Models" value="${esc(A.newDir || '')}" spellcheck="false" aria-label="${esc(t('目录'))}"><button type="button" class="btn" data-act="adddirok"${A.newDir ? '' : ' disabled'}>${t('加上')}</button></div>` : ''}`;
   }
@@ -198,6 +225,13 @@ function tabBody() {
     if (!si || si === 'loading') return `<div class="note">${t('正在读 Strata 的清单…')}</div>`;
     return `<div class="lab">${t('Strata 能跑的模型')}</div><div class="res cats">${catalogHTML(si, { sheet: true })}</div>
       <div class="note" style="margin-top:10px">${t('不在这张清单里的模型 Strata 不认，用「下载」或「本机文件」加给 llama.cpp。已经有的模型想换成 Strata 跑，到它的详情页「部署」里点「用 Strata 试一下」。')}</div>`;
+  }
+  if (A.tab === 'basalt') {
+    const bi = A.binfo;
+    if (!bi || bi === 'loading') return `<div class="note">${t('正在读 Basalt 的清单…')}</div>`;
+    return `${bi.hw && !bi.hw.ok ? `<div class="note warn" style="margin-bottom:10px">${esc(t(bi.hw.reason || '当前硬件不支持 Basalt'))}</div>` : ''}
+      <div class="lab">${t('Basalt 官方 .basalt 包（jesdga / Hugging Face）')}</div><div class="res cats">${basaltCatalogHTML(bi, { sheet: true })}</div>
+      <div class="note" style="margin-top:10px">${t('仅支持 NVIDIA Blackwell（RTX 50 系 sm_120）+ CUDA 13 + Python 3.12+。社区打包的 .basalt（如 Heretic 无审查版）请在「本机文件」里识别登记。')}</div>`;
   }
   if (A.tab === 'image') return imgBody();
   const presets = [['Ollama', 'http://127.0.0.1:11434/v1'], ['LM Studio', 'http://127.0.0.1:1234/v1'], ['vLLM', 'http://127.0.0.1:8000/v1'], ['SGLang', 'http://127.0.0.1:30000/v1']];
@@ -505,6 +539,33 @@ async function saveAdd(load, btn) {
   setTimeout(() => H.flashRow(r.model.id), 200);
   toast(c.agents.length ? t('已添加 {name} → {list}', { name: r.model.label, list: agList(c.agents) }) : t('已添加 {name}（还没给任何 agent）', { name: r.model.label }));
 }
+async function saveBasalt(useNow, btn) {
+  const bc = A?.bconf;
+  if (!bc) return;
+  const attach = !!bc.modelId;
+  const label = (bc.label || '').trim() || basename(bc.path).replace(/\.basalt$/i, '') || t('新模型');
+  const id = slug((bc.id || '').trim() || label);
+  if (!attach) {
+    if (model(id)) { toast(t('已经有叫 {id} 的模型了，换个名字', { id })); return; }
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) { toast(t('对外的名字只能用小写字母、数字、点、横线和下划线')); return; }
+  }
+  btn.classList.add('busy'); btn.disabled = true;
+  const r = await call('basalt/add-local', attach
+    ? { path: bc.path, modelId: bc.modelId, activate: !!useNow }
+    : { path: bc.path, label, id });
+  if (!A) return;
+  btn.classList.remove('busy'); btn.disabled = false;
+  if (!r?.model) return;
+  if (!attach && useNow) call('load', { id: r.model.id });
+  const i = S.st.models.findIndex((x) => x.id === r.model.id);
+  if (i >= 0) S.st.models[i] = r.model; else S.st.models.push(r.model);
+  closeAdd();
+  H.refresh();
+  setTimeout(() => H.flashRow(r.model.id), 200);
+  toast(attach
+    ? (useNow ? t('已挂到「{name}」并改用 Basalt', { name: r.model.label }) : t('已挂到「{name}」作为 Basalt 部署', { name: r.model.label }))
+    : t('已添加 {name}（还没给任何 agent）', { name: r.model.label }));
+}
 
 // ═══ 事件 ═══
 export async function onClick(e) {
@@ -558,6 +619,8 @@ export async function onClick(e) {
     case 'canceldl': if (A.dlId) await call('downloads/cancel', { id: A.dlId }); A.step = 'files'; A.dlId = null; render(); return true;
     case 'saveadd': saveAdd(false, act); return true;
     case 'saveaddload': saveAdd(true, act); return true;
+    case 'savebasalt': saveBasalt(false, act); return true;
+    case 'savebasaltuse': saveBasalt(true, act); return true;
     case 'probe': probePath(act.dataset.path, act); return true;
     case 'probepath': probePath(A.path, act); return true;
     case 'probeep': probeEp(); return true;
@@ -602,6 +665,23 @@ async function openRepo(repo) {
 async function probePath(path, btn) {
   if (!path) return;
   btn?.classList.add('busy');
+  if (/\.basalt$/i.test(path.trim())) {
+    const r = await call('basalt/probe', { path: path.trim() });
+    if (!A) return;
+    btn?.classList.remove('busy');
+    if (!r || r.error) { A.probeErr = r?.error || t('读不了这个 .basalt 文件'); render(); return; }
+    A.probeErr = '';
+    const inf = r.info || {};
+    A.bconf = {
+      path: path.trim(), info: inf, models: r.models || [],
+      modelId: r.attach?.id || '',
+      label: inf.label || basename(path).replace(/\.basalt$/i, ''),
+      id: r.suggestedId || slug(inf.label || basename(path)),
+    };
+    A.step = 'bconf';
+    render();
+    return;
+  }
   const r = await call('local/probe', { path });
   if (!A) return;
   btn?.classList.remove('busy');
@@ -665,6 +745,8 @@ export function onInput(e) {
   if (tg.dataset.in === 'hftok') { A.hfTok = tg.value; dis('[data-act="savehftok"]', tg.value.trim()); }
   if (tg.dataset.in === 'imghome') { A.imgHome = tg.value; dis('[data-act="imginstall"]', tg.value.trim()); }
   if (tg.dataset.in === 'newdir') { A.newDir = tg.value; dis('[data-act="adddirok"]', tg.value); }
+  if (tg.dataset.in === 'btarget' && A.bconf && A.bconf.modelId !== tg.value) { A.bconf.modelId = tg.value; render(); }
+  if (tg.dataset.bcf && A.bconf) A.bconf[tg.dataset.bcf] = tg.value;
   if (tg.dataset.cf && A.conf) A.conf[tg.dataset.cf] = tg.value;
   if (tg.dataset.epl && A.ep?.models) A.ep.models[Number(tg.dataset.epl)].label = tg.value;
 }

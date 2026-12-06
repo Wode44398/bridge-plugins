@@ -5,19 +5,21 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { isStrata2 } from './registry.mjs';
+import { basaltCtxMax, matchFamily as matchBasaltFamily } from './basaltbin.mjs';
 
 const GiB = 1073741824;
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** 「llama.cpp b12977」「Strata 0.2.28」「Strata 0.2.1」。 */
+/** 「llama.cpp b12977」「Strata 0.2.28」「Strata 0.2.1」「Basalt v0.7.0」。 */
 export function engineLabel(d, registry) {
   if (!d) return '';
   const e = d.engine ? registry.engine(d.engine) : null;
   if (d.kind === 'llamacpp') return `llama.cpp ${(e || registry.engine(registry.currentEngine()))?.version || ''}`.trim();
   if (d.kind === 'strata') return `Strata ${e?.version || (isStrata2(d.strata) ? '' : '0.2.1')}`.trim();
+  if (d.kind === 'basalt') return `Basalt ${(e || registry.engine(registry.basaltCurrent?.()))?.version || ''}`.trim();
   return '';
 }
-export const engineShort = (d) => (d?.kind === 'llamacpp' ? 'llama.cpp' : d?.kind === 'strata' ? 'Strata' : '');
+export const engineShort = (d) => (d?.kind === 'llamacpp' ? 'llama.cpp' : d?.kind === 'strata' ? 'Strata' : d?.kind === 'basalt' ? 'Basalt' : '');
 
 // 新版 Strata 的上下文上限（它自己的说法）：Qwen4 的 GGUF 原生 1M、.strata 三档在发行引擎上到 512K；Flash-Next 训练到 256K
 const CTX_MAX = { 'qwen4-35b-a3b': 1_048_576, qwen: 262_144, nvfp4: 262_144, unsloth: 262_144, qwen36: 262_144, 'hy4-flash': 131_072 };
@@ -66,6 +68,54 @@ export function strata2Estimate(rec, launch, { availMiB = null, ramAvailGB = nul
   };
 }
 
+// ── Basalt 的显存 / 内存估算 ──
+// 识图走 --vision dynamic（平时借用专家缓存末尾槽位，静态显存 0）；PLE n-gram 表仅在 --ple-io ram 时常驻内存，direct 从 SSD 按需读。
+const BASALT_KV_K = { int8: 1, fp8: 1, q4_0: 0.5, nvfp4: 0.5, k8v4: 0.77, fp16: 2 };
+export function basaltEstimate(rec, launch, { availMiB = null, ramAvailGB = null } = {}) {
+  const b = rec?.basalt || {};
+  const fam = matchBasaltFamily({ family: b.family, arch: rec?.meta?.arch, name: rec?.label || rec?.id });
+  const e = fam?.est || { expertsMiB: 18_800, fixedMiB: 3_600, kvPerKMiB: 10.1, pleGB: 0, runGB: 5.0 };
+  const l = { ctx: 262_144, kv: fam?.kvDefault || 'int8', vision: true, drafter: 'auto', pleIo: 'ram', ...(rec?.launch || {}), ...(launch || {}) };
+  const kvK = BASALT_KV_K[l.kv] || 1;
+  const kvMiB = Math.round(((l.ctx || 262_144) / 1024) * e.kvPerKMiB * kvK);
+  const draftMiB = l.drafter === 'off' ? 0 : (b.hasDflash2 || fam?.hasDflash2) ? 700 : 400;
+  const fixedMiB = e.fixedMiB + draftMiB + Math.min(kvMiB, e.expertsMiB > 0 ? Math.max(kvMiB, 0) : kvMiB);
+  const avail = availMiB ?? 30_000;
+  const dense = !!(b.dense || fam?.dense || e.expertsMiB === 0);
+  const cacheMiB = dense ? 0 : Math.max(0, Math.min(e.expertsMiB, avail - (e.fixedMiB + draftMiB + Math.min(kvMiB, 4096)) - 700));
+  const sameKind = rec?.kind === 'basalt';
+  const totalVram = dense
+    ? (sameKind && rec?.meta?.calib?.vramMiB && rec?.meta?.calib?.ctx === l.ctx ? rec.meta.calib.vramMiB : e.fixedMiB + draftMiB + kvMiB)
+    : (e.fixedMiB + draftMiB + Math.min(kvMiB, Math.max(512, avail - e.fixedMiB - draftMiB - cacheMiB - 700)) + cacheMiB);
+  const spillExpertsGB = dense ? 0 : r1(Math.max(0, e.expertsMiB - cacheMiB) / 1024);
+  const pleGB = (b.hasPle || fam?.hasPle) && l.pleIo === 'ram' ? (e.pleGB || 10.7) : 0;
+  const kvRamGB = dense ? 0 : r1(Math.max(0, kvMiB - Math.min(kvMiB, 4096)) / 1024);
+  const ram = { experts: spillExpertsGB, ple: pleGB, kv: kvRamGB, run: e.runGB || 5.0 };
+  let needGB = ram.experts + ram.ple + ram.kv + ram.run;
+  const m = sameKind ? rec?.meta?.ramMeasuredGB : null;
+  const at = sameKind ? rec?.meta?.calib?.ctx : null;
+  if (Number.isFinite(m) && m > 0 && at) {
+    const pleDelta = ((b.hasPle || fam?.hasPle) && rec?.launch?.pleIo !== l.pleIo) ? (l.pleIo === 'ram' ? (e.pleGB || 10.7) : -(e.pleGB || 10.7)) : 0;
+    needGB = Math.max(2, m + pleDelta + (((l.ctx - at) / 1024) * e.kvPerKMiB * kvK) / 1024);
+  }
+  const verdict = dense
+    ? (totalVram > avail ? 'over' : totalVram > avail - 1024 ? 'tight' : 'ok')
+    : (ramAvailGB != null && needGB > ramAvailGB ? 'over' : cacheMiB >= e.expertsMiB ? 'ok' : 'partial');
+  return {
+    basalt: true, dense,
+    w: (dense ? e.fixedMiB : e.fixedMiB + cacheMiB),
+    kv: dense ? kvMiB : Math.min(kvMiB, 4096),
+    vision: 0, spec: draftMiB,
+    total: Math.round(totalVram),
+    cacheMiB: Math.round(cacheMiB),
+    expertsMiB: e.expertsMiB,
+    fixedMiB: Math.round(e.fixedMiB + draftMiB + (dense ? kvMiB : Math.min(kvMiB, 4096))),
+    availMiB: avail,
+    ram: { ...ram, needGB: r1(needGB), availGB: ramAvailGB ?? null },
+    verdict,
+  };
+}
+
 // ── 对比表里的数 ──
 const sizeOf = (p) => { try { return statSync(p).size; } catch { return 0; } };
 const inode = (p) => { try { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}`; } catch { return ''; } };
@@ -86,7 +136,7 @@ export function spdOf(view, { files = [], shared = new Set(), loadMs = null, lla
   const b = m.bench || {};
   const l = view.launch || {};
   const v2 = view.kind === 'strata' && isStrata2(view.strata);
-  const ctxMax = v2 ? strataCtxMax(view.strata) : view.kind === 'llamacpp' ? (llamaMax || m.ctxTrain || l.ctx) : (m.ctxTrain || l.ctx);
+  const ctxMax = v2 ? strataCtxMax(view.strata) : view.kind === 'basalt' ? basaltCtxMax(view.basalt) : view.kind === 'llamacpp' ? (llamaMax || m.ctxTrain || l.ctx) : (m.ctxTrain || l.ctx);
   let disk = 0; let prep = 0;
   for (const f of files) {
     if (f.prep) { prep += f.bytes || 0; continue; }

@@ -3,14 +3,14 @@
 import { t, lang } from './i18n.js';
 import { $, $$, esc, I, gb, sum, ctxL, hm, ago, fmtGB, basename, dirname, loadText, icon } from './util.js';
 import {
-  S, H, api, root, model, engine, llamas, call, AG, agName, agList, agImg, logoOf, logoCls, stateOf, loadSecOf, sizeGB, kindName, isImage, genText, OFFLOAD_NAME,
+  S, H, api, root, model, engine, llamas, basalts, call, AG, agName, agList, agImg, logoOf, logoCls, stateOf, loadSecOf, sizeGB, kindName, isImage, genText, OFFLOAD_NAME,
   seg, placeThumbs, setSeg, sw, toast, confirmBox, push, pop, topPage,
 } from './core.js';
 import * as Deploy from './deploy.js';
 
 let D = null; // 草稿：{ id, launch, def, samp }
 const detailPg = () => { const p = topPage(); return p && p.dataset.key.startsWith('model:') ? p : null; };
-const numKeys = new Set(['ctx', 'specN', 'ngl', 'parallel', 'vaeTileSize', 'cpuThreads', 'mtp']);
+const numKeys = new Set(['ctx', 'specN', 'ngl', 'parallel', 'vaeTileSize', 'cpuThreads', 'mtp', 'maxRunning']);
 
 export function openModel(id) {
   const m = model(id);
@@ -26,7 +26,7 @@ H.openModel = openModel;
 const draftOf = (m) => ({ id: m.id, launch: { ...(m.launch || {}) }, def: m.thinking?.def || '', samp: { ...(m.sampling || {}) }, tpl: m.kind === 'external' ? m.thinking?.template || 'none' : null });
 // 不在编辑中、但会被后端改掉的那几块（文件、验收、测速、去向、引擎）的签名：变了就重画那几块
 const sigOf = (m) => JSON.stringify([m.files, m.missing, m.fileList, m.meta?.accepted, m.meta?.bench, m.meta?.template, m.engine, m.userTuned, m.meta?.source?.remoteChanged,
-  (m.deploys || []).map((d) => [d.id, d.active, d.engine, d.spd, d.fileList?.map((f) => f.gone)]), m.tryOn?.status, m.tryOn?.engine]);
+  (m.deploys || []).map((d) => [d.id, d.active, d.engine, d.spd, d.fileList?.map((f) => f.gone)]), m.tryOn?.status, m.tryOn?.engine, m.tryBasalt?.status, m.tryBasalt?.engine]);
 // 几份部署时，「启动参数 / 文件 / 测速 / 验收」标题后面写是哪一份
 const depTag = (m) => (m.deploys?.length > 1 ? `<span class="n dep-n">${esc(m.engineLabel || '')}</span>` : '');
 
@@ -70,6 +70,7 @@ function paramsHTML(m) {
   const L = D.launch;
   if (isImage(m)) return imageParamsHTML();
   if (Deploy.isS2(m)) return Deploy.s2Fields(L, m);
+  if (Deploy.isBasalt(m)) return Deploy.basaltFields(L, m);
   if (m.kind === 'llamacpp') {
     const specs = [{ v: 'off', l: t('关') }];
     if (m.files?.draft || m.meta?.mtpBuiltin || L.spec === 'mtp') specs.push({ v: 'mtp', l: t('MTP 头') });
@@ -254,7 +255,7 @@ function modelHTML(m) {
   const ls = llamas();
   const th = m.thinking || {};
   const effs = th.efforts?.length ? th.efforts : ['off', 'low', 'medium', 'xhigh'];
-  const tunedNote = isL || m.kind === 'strata' ? (m.userTuned ? t('你手动改过，插件不再自动调这些参数。') : t('第一次加载时插件按实测显存调好；你改过之后就不再自动改。')) : '';
+  const tunedNote = isL || m.kind === 'strata' || m.kind === 'basalt' ? (m.userTuned ? t('你手动改过，插件不再自动调这些参数。') : t('第一次加载时插件按实测显存调好；你改过之后就不再自动改。')) : '';
   return `
     <button type="button" class="lm-back" data-act="back">${I.chevL}${t('本机模型')}</button>
     <div class="dh">
@@ -273,14 +274,17 @@ function modelHTML(m) {
     <section class="sec"><div class="sec-h"><h2>${m.kind === 'external' || m.kind === 'command' ? t('怎么连') : t('启动参数')}</h2>${m.kind === 'external' || m.kind === 'command' ? '' : depTag(m)}<span class="aside" data-v="dirtyaside"></span></div>
       ${m.kind === 'external' || m.kind === 'command' ? paramsHTML(m) : `<div class="card">${paramsHTML(m)}</div>`}
       ${Deploy.isS2(m) ? `<p class="sec-foot">${t('插件用 {c} 起这份；参数存在这份部署自己的启动配置里，改了重新加载生效。', { c: '<span class="mono">strata launch</span>' })}</p>`
-        : m.kind === 'strata' ? `<p class="sec-foot">${t('旧版：MTP 投机解码是常驻服务的必需项，始终开启。启动经 {s}，参数以 STRATA_* 环境变量交给它。', { s: `<span class="mono">${esc(e?.startScript || 'start-strata.bat')}</span>` })}</p>` : ''}
+        : Deploy.isBasalt(m) ? `<p class="sec-foot">${t('插件用 {c} 直接拉起单文件 .basalt（仅支持 NVIDIA Blackwell / CUDA 13）；改了重新加载生效。', { c: '<span class="mono">bin/basalt serve</span>' })}</p>`
+          : m.kind === 'strata' ? `<p class="sec-foot">${t('旧版：MTP 投机解码是常驻服务的必需项，始终开启。启动经 {s}，参数以 STRATA_* 环境变量交给它。', { s: `<span class="mono">${esc(e?.startScript || 'start-strata.bat')}</span>` })}</p>` : ''}
       ${m.kind === 'external' ? `<p class="sec-foot">${t('插件不管它的进程，只探活、列模型、转发请求；不占显卡槽。')}</p>` : ''}
       ${tunedNote ? `<p class="sec-foot">${tunedNote}</p>` : ''}
     </section>
 
     <section class="sec"><div class="sec-h"><h2>${t('思考')}</h2><span class="aside">${esc(t(TPL_NAME[th.template] || TPL_NAME.none))}</span></div>
       <div class="card">
-        ${Deploy.isS2(m) ? `<div class="field"><span class="k">${t('模板')}</span><div class="v">${t('模板由 Strata 自己处理，插件不拿它和官方模板对照；档位另外写在请求顶层的 reasoning_effort。')}</div></div>` : `<div data-v="tpl">${templateRow(m)}</div>`}
+        ${Deploy.isS2(m) ? `<div class="field"><span class="k">${t('模板')}</span><div class="v">${t('模板由 Strata 自己处理，插件不拿它和官方模板对照；档位另外写在请求顶层的 reasoning_effort。')}</div></div>`
+          : Deploy.isBasalt(m) ? `<div class="field"><span class="k">${t('模板')}</span><div class="v">${t('由 Basalt 按 .basalt 包内置协议（如 Qwen4 原生编码器）渲染；路由同时写入顶层 reasoning_effort 与 preserve_reasoning。')}</div></div>`
+            : `<div data-v="tpl">${templateRow(m)}</div>`}
         ${m.kind === 'external' ? `<div class="field"><span class="k">${t('写法')}</span><div class="v">${seg('tpl', [{ v: 'qwen4', l: 'Qwen4' }, { v: 'qwen38', l: 'Qwen3.8' }, { v: 'enable_thinking', l: t('只有开关') }, { v: 'reasoning_effort', l: 'reasoning_effort' }, { v: 'none', l: t('没有') }], D.tpl)}</div>${fieldHint(t('接入时按型号名猜的；猜错了在这里改。'))}</div>` : ''}
         <div class="field"><span class="k">${t('怎么写进请求')}</span><div class="v" style="display:block" data-v="thinktbl">${thinkTable(D.tpl ? { ...m, thinking: { ...(m.thinking || {}), template: D.tpl } } : m)}</div></div>
         ${th.template && th.template !== 'none' ? `<div class="field"><span class="k">${t('默认档位')}</span><div class="v">${seg('def', effs.map((v) => ({ v, l: v === 'off' ? t('关') : v })), D.def)}</div>${fieldHint(t('agent 没指定档位时用这一档。'))}</div>` : ''}
@@ -305,10 +309,13 @@ function modelHTML(m) {
 }
 function moreRows(m, e, ls) {
   const isL = m.kind === 'llamacpp';
+  const bs = basalts();
   return `
     <div class="row"><div class="row-tx"><div class="row-t">${t('对外的名字')}</div><div class="row-s">${isImage(m) ? t('Media Studio 的作品和任务按这个名字认它') : t('agent 和老会话按这个名字找它')}${m.aliases?.length ? t('；旧名字 {list} 也认', { list: `<span class="mono">${esc(m.aliases.join(lang() === 'en' ? ', ' : '、'))}</span>` }) : ''}</div></div><span class="row-v mono">${esc(m.id)}</span></div>
     ${isL && ls.length > 1 ? `<div class="row wrapv"><div class="row-tx"><div class="row-t">${t('引擎版本')}</div><div class="row-s">${t('换版本下次加载生效')}</div></div>${seg('engine', ls.map((x) => ({ v: x.id, l: x.version })), m.engine)}</div>`
-    : m.kind === 'strata' ? `<div class="row"><div class="row-tx"><div class="row-t">${t('引擎')}</div><div class="row-s">${esc(m.engineLabel || 'Strata')}${m.strata?.variant ? ` · ${t('配置 {p}', { p: `<span class="mono">${esc(m.strata.config || m.strata.variant)}</span>` })}` : m.strata?.model ? ` · <span class="mono">--family ${esc(m.strata.family)} --model ${esc(m.strata.model)}</span>` : ''}</div></div><span class="row-v">${t('端口 {p}', { p: e?.port || 8081 })}</span></div>` : ''}
+    : m.kind === 'basalt' && bs.length > 1 ? `<div class="row wrapv"><div class="row-tx"><div class="row-t">${t('引擎版本')}</div><div class="row-s">${t('换版本下次加载生效')}</div></div>${seg('engine', bs.map((x) => ({ v: x.id, l: x.version })), m.engine)}</div>`
+      : m.kind === 'basalt' ? `<div class="row"><div class="row-tx"><div class="row-t">${t('引擎')}</div><div class="row-s">${esc(m.engineLabel || 'Basalt')}${m.basalt?.family ? ` · <span class="mono">${esc(m.basalt.family)}</span>` : ''}</div></div><span class="row-v">${t('端口 {p}', { p: e?.port || 8083 })}</span></div>`
+        : m.kind === 'strata' ? `<div class="row"><div class="row-tx"><div class="row-t">${t('引擎')}</div><div class="row-s">${esc(m.engineLabel || 'Strata')}${m.strata?.variant ? ` · ${t('配置 {p}', { p: `<span class="mono">${esc(m.strata.config || m.strata.variant)}</span>` })}` : m.strata?.model ? ` · <span class="mono">--family ${esc(m.strata.family)} --model ${esc(m.strata.model)}</span>` : ''}</div></div><span class="row-v">${t('端口 {p}', { p: e?.port || 8081 })}</span></div>` : ''}
     <div class="row"><div class="row-tx"><div class="row-t">${t('移除这个模型')}</div><div class="row-s">${isImage(m) ? t('Media Studio 就用不上它了；可以只取消登记、文件留着') : t('各个 agent 的菜单里去掉它；可以只取消登记、文件留着')}</div></div><button type="button" class="btn sm danger" data-act="remove" data-id="${esc(m.id)}">${I.trash}${t('移除…')}</button></div>`;
 }
 
@@ -378,6 +385,7 @@ function estimate() {
 }
 // 详情页和添加流程共用
 export function paintEst(box, r, L) {
+  if (r.basalt) { delete box.dataset.built; Deploy.paintBasalt(box, r); return; }
   if (r.strata2) { delete box.dataset.built; Deploy.paintS2(box, r); return; }
   const g = S.st.gpu;
   if (r.ram) {
@@ -518,6 +526,12 @@ function onParam(name, v) {
     const tsg = $('[data-sg="vaeTileSize"]', pg);
     if (tsg) { $$('button', tsg).forEach((b) => { b.disabled = !v; }); const th = $('.hint', tsg.closest('.field')); if (th) th.textContent = v ? t('块小更省显存，块大拼接少、峰值高。') : t('开了 VAE 分块才用得上。'); }
   }
+  if (Deploy.isBasalt(m)) {
+    for (const k of ['ctx', 'kv', 'drafter', 'pleIo', 'maxRunning']) { const hh = $(`[data-h="${k}"]`, pg); if (hh) hh.textContent = Deploy.basaltHint(k, D.launch, m); }
+    if (name !== 'def' && name !== 'tpl') estimate();
+    setDirty(m);
+    return;
+  }
   if (Deploy.isS2(m)) {
     for (const k of ['ctx', 'kv', 'mtp', 'parallel']) { const hh = $(`[data-h="${k}"]`, pg); if (hh) hh.textContent = Deploy.s2Hint(k, D.launch, m); }
     if (name !== 'def' && name !== 'tpl') estimate();
@@ -648,7 +662,7 @@ export async function onClick(e) {
     if (name === 'engine') {
       const m = model(D.id);
       const r = await call('models/update', { id: m.id, patch: { engine: v } });
-      if (r) { replaceModel(r.model); refreshHead(); toast(t('下次加载用 llama.cpp {v}', { v: engine(v)?.version || v })); }
+      if (r) { replaceModel(r.model); refreshHead(); toast(t('下次加载用 {e} {v}', { e: m.kind === 'basalt' ? 'Basalt' : 'llama.cpp', v: engine(v)?.version || v })); }
       else setSeg(sg, m.engine);
       return true;
     }

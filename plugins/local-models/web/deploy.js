@@ -11,11 +11,12 @@ export const engLabel = (d) => {
   if (!d) return '';
   if (d.label) return d.label;
   const e = engine(d.engine);
-  return (d.kind === 'llamacpp' ? `llama.cpp ${e?.version || ''}` : d.kind === 'strata' ? `Strata ${e?.version || ''}` : '').trim();
+  return (d.kind === 'llamacpp' ? `llama.cpp ${e?.version || ''}` : d.kind === 'strata' ? `Strata ${e?.version || ''}` : d.kind === 'basalt' ? `Basalt ${e?.version || ''}` : '').trim();
 };
-export const engShort = (d) => (d?.kind === 'llamacpp' ? 'llama.cpp' : d?.kind === 'strata' ? 'Strata' : '');
+export const engShort = (d) => (d?.kind === 'llamacpp' ? 'llama.cpp' : d?.kind === 'strata' ? 'Strata' : d?.kind === 'basalt' ? 'Basalt' : '');
 // 新版 Strata（0.2.28 起）的部署：参数、显存估算都和旧版不一样
 export const isS2 = (d) => d?.kind === 'strata' && !!(d.strata?.family || d.strata?.model || (d.engine && engine(d.engine)?.channel === 'release'));
+export const isBasalt = (d) => d?.kind === 'basalt';
 // 日期：「12-05」
 const md = (v) => { const x = new Date(typeof v === 'number' ? v : Date.parse(v)); return isNaN(x) ? String(v || '') : `${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 const num = (n) => Number(n).toLocaleString('zh-CN');
@@ -50,13 +51,19 @@ function gridHTML(m, cols, { mini = false } = {}) {
   const head = cols.map((x) => {
     if (x.c) {
       const c = x.c;
+      const isB = c.engineKind === 'basalt';
       // 候选和在用那份是不是同一档文件：不是的话写出它用哪档、要不要下
       const dl = (c.files || []).filter((f) => f.st === 'dl').length;
       const same = !c.build || act?.build === c.build;
-      const sub = c.kind === 'migrate' ? (c.build ? t('{b} · 同一份文件', { b: esc(c.build) }) : t('同一份文件 · 新版'))
-        : dl ? (dl === 1 ? t('{b} · 要补一片文件', { b: esc(c.build) }) : t('{b} · 要下 {n} 个文件', { b: esc(c.build), n: dl }))
-          : same ? t('同一份文件') : t('{b} · 文件都在', { b: esc(c.build) });
-      return `<div class="dpt-h cand"><b>${esc(c.status === 'need-engine' ? t('新版 Strata') : engLabel({ kind: 'strata', engine: c.engine }))}</b><small>${sub}</small><span class="badge">${t('还没试')}</span></div>`;
+      const sub = isB
+        ? (dl ? t('{b} · 独立 .basalt 包', { b: esc(c.build || 'NVFP4') }) : t('{b} · 文件都在', { b: esc(c.build || 'NVFP4') }))
+        : c.kind === 'migrate' ? (c.build ? t('{b} · 同一份文件', { b: esc(c.build) }) : t('同一份文件 · 新版'))
+          : dl ? (dl === 1 ? t('{b} · 要补一片文件', { b: esc(c.build) }) : t('{b} · 要下 {n} 个文件', { b: esc(c.build), n: dl }))
+            : same ? t('同一份文件') : t('{b} · 文件都在', { b: esc(c.build) });
+      const title = isB
+        ? (c.status === 'need-engine' ? 'Basalt' : engLabel({ kind: 'basalt', engine: c.engine }))
+        : (c.status === 'need-engine' ? t('新版 Strata') : engLabel({ kind: 'strata', engine: c.engine }));
+      return `<div class="dpt-h cand"><b>${esc(title)}</b><small>${sub}</small><span class="badge">${t('还没试')}</span></div>`;
     }
     const d = x.d;
     const tags = [];
@@ -77,6 +84,10 @@ function gridHTML(m, cols, { mini = false } = {}) {
   const acts = mini ? '' : `<div class="dpt-k"></div>${cols.map((x) => {
     if (x.c) {
       const c = x.c;
+      if (c.engineKind === 'basalt') {
+        if (c.status === 'need-engine') return `<div class="dpt-a cand"><button type="button" class="btn sm" data-act="dep-basalt-engine">${t('先装 Basalt')}</button></div>`;
+        return `<div class="dpt-a cand"><button type="button" class="btn sm pri" data-act="dep-try-basalt" data-id="${esc(m.id)}">${t('用 Basalt 试一下')}</button></div>`;
+      }
       if (c.status === 'need-engine') return `<div class="dpt-a cand"><button type="button" class="btn sm" data-act="dep-engine">${t('先装新版 Strata')}</button></div>`;
       return `<div class="dpt-a cand"><button type="button" class="btn sm pri" data-act="dep-try" data-id="${esc(m.id)}">${c.kind === 'migrate' ? t('在新版上试一份') : t('用 Strata 试一下')}</button></div>`;
     }
@@ -95,13 +106,14 @@ export function deploySec(m) {
   const ds = m.deploys || [];
   if (!ds.length) return '';
   const c = m.tryOn && m.tryOn.status !== 'no' ? m.tryOn : null;
-  const cols = [...ds.map((d) => ({ d })), ...(c ? [{ c }] : [])];
+  const cb = m.tryBasalt && m.tryBasalt.status !== 'no' ? m.tryBasalt : null;
+  const cols = [...ds.map((d) => ({ d })), ...(c ? [{ c }] : []), ...(cb ? [{ c: cb }] : [])];
   const foot = [];
   const sh = sharedRoles(m);
   if (sh.length) foot.push(t('{list}是几份部署共用的同一个文件，不重复占硬盘。', { list: sh.join('、') }));
   const ats = [...new Set(ds.map((d) => d.spd?.at).filter(Boolean).map(md))];
   if (ats.length) foot.push(t('数字是在这台电脑上实测的（{d}），没量过的空着。', { d: ats.join('、') }));
-  if (c) foot.push(t('虚线那列是估计：试了才有真数。'));
+  if (c || cb) foot.push(t('虚线那列是估计：试了才有真数。'));
   if (m.tryOn?.status === 'no') foot.push(esc(tj(m.tryOn.why || 'Strata 不认这个模型：它只跑自己清单里的几种。')));
   const warn = c?.kind === 'migrate' && c.warn ? `<p class="sec-foot warn-t">${esc(t(c.warn))}</p>` : '';
   return `<div class="sec-h"><h2>${t('部署')}</h2><span class="n">${ds.length > 1 ? t('{n} 份', { n: ds.length }) : ''}</span><span class="aside">${ds.length > 1 ? t('同一时间用一份') : t('用哪个引擎、哪份文件跑')}</span></div>
@@ -198,6 +210,97 @@ export function paintS2(box, r) {
     <div class="est-v ${v[0]}">${v[1]}${v[2]}</div>`;
 }
 
+// ═══ Basalt 的启动参数与估算（详情页和任务单共用）═══
+const BKV = {
+  int8: '8 位缓存，推荐：精度几乎无损，省一半缓存。',
+  fp8: '8 位浮点缓存（E4M3），省一半缓存。',
+  nvfp4: '4 位原生 NVFP4 缓存，最省显存。',
+  k8v4: 'K 保 8 位、V 降 4 位，折中。',
+  q4_0: '4 位缓存，省一半，长文细节略差。',
+  fp16: '不量化：最准，缓存占显存翻倍。',
+};
+const BKV_LAB = { int8: 'int8', fp8: 'fp8', nvfp4: 'nvfp4', k8v4: 'K8 · V4', q4_0: 'q4', fp16: 'fp16' };
+export function basaltHint(name, L, m, bMeta) {
+  const b = bMeta || m?.basalt || {};
+  if (name === 'ctx') {
+    const base = t('单条对话可直达 {c}；多并发共享同一个 KV 池，超长提示词返回 400。', { c: ctxF(L.ctx || 262144) });
+    const nd = (m?.deploys || []).find((d) => d.bench?.needle && d.kind === 'basalt')?.bench.needle;
+    if (nd) return base + t('实测读满 {k}：{n} tok/s，暗号找到了。', { k: ctxF(nd.tokens), n: num(Math.round(nd.prefillTps || 0)) });
+    return base;
+  }
+  if (name === 'kv') return t(BKV[L.kv] || '');
+  if (name === 'drafter') {
+    const dr = L.drafter || 'auto';
+    if (dr === 'off') return t('关闭投机解码（--spec 0）：省显存，生成慢一些。');
+    if (dr === 'mtp') return t('强制用原生 MTP 草稿头（--drafter mtp）：贪心输出与关闭逐比特一致。');
+    if (dr === 'dflash2') return t('DFlash 2 块级草稿（单步猜 7 token）：代码与结构化输出提速最明显，贪心输出逐比特一致。');
+    return b.hasDflash2
+      ? t('自动：单卡默认用 DFlash 2 块级草稿，贪心输出逐比特一致。')
+      : t('自动：使用 .basalt 包内置默认草稿头。');
+  }
+  if (name === 'pleIo') {
+    return L.pleIo === 'direct'
+      ? t('从 SSD 按需读 n-gram 表（--ple-io direct）：省约 10.7 GB 内存，略慢一些。')
+      : t('把 n-gram 表锁在内存（--ple-io ram）：推荐，读行更快，约占 10.7 GB 内存。');
+  }
+  if (name === 'maxRunning') {
+    const n = Number(L.maxRunning) || 0;
+    return n > 0 ? t('连续批处理上限 {n} 路并发（--max-running {n}），超出排队。', { n }) : t('自动（默认）：按 KV 池动态接纳并发请求，最高 64 路。');
+  }
+  return '';
+}
+export function basaltFields(L, m, p = '', bMeta) {
+  const b = bMeta || m?.basalt || {};
+  const max = b.ctxMax || m?.deploys?.find((d) => d.active && d.kind === 'basalt')?.spd?.ctxMax || 262144;
+  const ctxs = [65536, 131072, 262144, 524288, 1048576].filter((v) => v <= Math.max(max, 262144));
+  if (L.ctx && !ctxs.includes(Number(L.ctx))) ctxs.push(Number(L.ctx));
+  ctxs.sort((a, b2) => a - b2);
+  const kvs = (Array.isArray(b.kvChoices) && b.kvChoices.length ? b.kvChoices : ['int8', 'fp16']).map((v) => ({ v, l: BKV_LAB[v] || v }));
+  const drOpts = [{ v: 'auto', l: t('自动') }];
+  if (b.hasDflash2) drOpts.push({ v: 'dflash2', l: 'DFlash 2' });
+  if (b.hasMtp) drOpts.push({ v: 'mtp', l: 'MTP' });
+  drOpts.push({ v: 'off', l: t('关') });
+  const hasVision = b.hasVision !== false;
+  const h = (n) => `<div class="hint" data-h="${p}${n}">${esc(basaltHint(n, L, m, b))}</div>`;
+  return `
+    <div class="field"><span class="k">${t('上下文')}</span><div class="v">${seg(p + 'ctx', ctxs.map((v) => ({ v, l: ctxF(v) })), L.ctx || 262144)}</div>${h('ctx')}</div>
+    <div class="field"><span class="k">${t('KV 缓存')}</span><div class="v">${seg(p + 'kv', kvs, L.kv || kvs[0].v)}</div>${h('kv')}</div>
+    <div class="field tog"><span class="k">${t('识图')}<small>${hasVision ? t('使用 --vision dynamic：平时零显存占用，看图时临时借用专家槽') : t('这个 .basalt 包不含识图模块')}</small></span>${sw(p + 'vision', !!L.vision && hasVision, !hasVision)}</div>
+    <div class="field"><span class="k">${t('投机解码')}</span><div class="v">${seg(p + 'drafter', drOpts, L.drafter || 'auto')}</div>${h('drafter')}</div>
+    ${b.hasPle ? `<div class="field"><span class="k">${t('n-gram 表')}</span><div class="v">${seg(p + 'pleIo', [{ v: 'ram', l: t('放内存') }, { v: 'direct', l: t('SSD 直读') }], L.pleIo || 'ram')}</div>${h('pleIo')}</div>` : ''}
+    <div class="field"><span class="k">${t('并发上限')}</span><div class="v">${seg(p + 'maxRunning', [{ v: 0, l: t('自动') }, { v: 1, l: '1' }, { v: 4, l: '4' }, { v: 8, l: '8' }, { v: 16, l: '16' }], Number(L.maxRunning) || 0)}</div>${h('maxRunning')}</div>
+    <div class="field tog"><span class="k">${t('自动夹紧输出上限')}<small>${t('开启 --fit-max-tokens：请求 max_tokens 超过剩余上下文时自动收缩，不直接 400')}</small></span>${sw(p + 'fitMaxTokens', L.fitMaxTokens !== false)}</div>
+    ${p ? '' : `<div class="field"><span class="k">${t('额外参数')}</span><div class="v" style="flex:1"><input class="inp mono" data-in="extra" style="flex:1;width:100%" value="${esc(L.extra || '')}" spellcheck="false" aria-label="${esc(t('额外参数'))}"></div><div class="hint">${t('原样加在 basalt serve 命令行后面（例如 --vram-reserve-mib 1024）。')}</div></div>`}
+    <div class="est" data-est></div>`;
+}
+export function paintBasalt(box, r) {
+  const g = S.st.gpu;
+  const total = g?.totalMiB || (r.availMiB || 0) + 2500;
+  const other = Math.max(0, total - (r.availMiB || total));
+  const pc = (v, tot) => `${(Math.max(0, v) / (tot || 1)) * 100}%`;
+  const R = r.ram || {};
+  const rt = S.st.ram?.totalGB || 64;
+  const rOther = Math.max(0, (S.st.ram?.usedGB || 0) - (S.st.current?.ramGB || 0));
+  const full = r.dense ? r.total <= (r.availMiB || total) : r.cacheMiB >= r.expertsMiB;
+  const share = r.expertsMiB ? Math.round((r.cacheMiB / r.expertsMiB) * 100) : 100;
+  const ramOk = R.availGB == null || R.needGB <= R.availGB;
+  const v = !ramOk
+    ? ['crit', I.warn, t('内存偏紧：约需 {a} GB，空着 {b} GB。可把 n-gram 表改 SSD 直读或调小上下文。', { a: R.needGB.toFixed(0), b: R.availGB.toFixed(0) })]
+    : r.dense
+      ? (r.verdict === 'over' ? ['crit', I.warn, t('显存可能放不下：调小上下文或换更省显存的 KV 缓存。')] : ['ok', I.okc, t('放得下：稠密权重整块常驻显存。')])
+      : full
+        ? ['ok', I.okc, t('放得下：全部专家常驻显存，无需 PCIe 换入换出。')]
+        : ['warn', I.warn, t('显存可常驻约 {p}% 的专家，其余由内存分层卸载。', { p: share })];
+  box.innerHTML = `
+    <div class="est-h"><b>${t('显存')}</b><span class="v">${t('{a} / 可用 {b} GB', { a: gb(r.total), b: gb(r.availMiB) })}</span></div>
+    <div class="est-wrap"><div class="mtr-bar"><span class="est-seg w" style="width:${pc(r.dense ? r.w : r.cacheMiB, total)}"></span><span class="est-seg k" style="width:${pc(r.dense ? 0 : Math.max(0, r.fixedMiB - r.kv), total)}"></span><span class="est-seg x" style="width:${pc(r.kv, total)}"></span><span class="est-seg" style="width:${pc(Math.max(0, (r.availMiB || total) - r.total), total)}"></span><span class="mtr-seg other" style="width:${pc(other, total)}"></span></div></div>
+    <div class="est-leg">${r.dense ? `<span>${t('权重 {n} GB', { n: gb(r.w) })}</span>` : `<span>${t('专家缓存 {n} GB', { n: gb(r.cacheMiB) })}${full ? t('（全部）') : ''}</span><span>${t('主干与草稿 {n} GB', { n: gb(Math.max(0, r.fixedMiB - r.kv)) })}</span>`}<span>${t('KV 池 {n} GB', { n: gb(r.kv) })}</span><span>${t('别的程序 {n} GB', { n: gb(other) })}</span></div>
+    <div class="est-h s2-ram"><b>${t('内存')}</b><span class="v">${R.availGB != null ? t('{a} / 空着 {b} GB', { a: R.needGB.toFixed(1), b: R.availGB.toFixed(1) }) : t('约 {a} GB', { a: R.needGB.toFixed(1) })}</span></div>
+    <div class="est-wrap"><div class="mtr-bar"><span class="est-seg w" style="width:${pc(R.experts || 0, rt)}"></span><span class="est-seg k" style="width:${pc(R.ple || 0, rt)}"></span><span class="est-seg x" style="width:${pc((R.kv || 0) + (R.run || 0), rt)}"></span><span class="est-seg${ramOk ? '' : ' over'}" style="width:${pc(Math.max(0, (R.availGB ?? R.needGB) - R.needGB), rt)}"></span><span class="mtr-seg other" style="width:${pc(rOther, rt)}"></span></div></div>
+    <div class="est-leg">${R.experts ? `<span>${t('卸载专家 {n} GB', { n: R.experts.toFixed(1) })}</span>` : ''}${R.ple ? `<span>${t('n-gram 表 {n} GB', { n: R.ple.toFixed(1) })}</span>` : ''}${R.kv ? `<span>${t('内存缓存 {n} GB', { n: R.kv.toFixed(1) })}</span>` : ''}<span>${t('运行 {n} GB', { n: (R.run || 0).toFixed(1) })}</span></div>
+    <div class="est-v ${v[0]}">${v[1]}${v[2]}</div>`;
+}
+
 // ═══ 任务单 ═══
 // J：{ kind: try | strata-install | migrate | catalog, mid?, c?, fam?, build?, launch?, phase: plan | run, job? }
 let J = null;
@@ -213,7 +316,7 @@ function openSheet(o) {
   b.addEventListener('click', () => close());
   render();
   requestAnimationFrame(() => { b.classList.add('on'); sh.classList.add('on'); });
-  if (J.kind === 'try') estJ();
+  if (J.kind === 'try' || J.kind === 'basalt-try') estJ();
 }
 export function close(quick) {
   const b = $('.jbg', root), sh = $('.jsheet', root);
@@ -229,7 +332,14 @@ export function openTry(id) {
   if (!m?.tryOn) return;
   openSheet({ kind: 'try', mid: id, c: m.tryOn, launch: { ...(m.tryOn.launch || {}) } });
 }
+export function openTryBasalt(id) {
+  const m = model(id);
+  if (!m?.tryBasalt) return;
+  openSheet({ kind: 'basalt-try', mid: id, c: m.tryBasalt, launch: { ...(m.tryBasalt.launch || {}) } });
+}
 export const openStrataInstall = (latest) => openSheet({ kind: 'strata-install', latest: latest || null });
+export const openBasaltInstall = (latest, tag = '') => openSheet({ kind: 'basalt-install', latest: latest || null, tag });
+export const openBasaltCatalog = (fam, build) => openSheet({ kind: 'basalt-catalog', fam, build });
 export const openMigrate = (info) => openSheet({ kind: 'migrate', info });
 // 从清单装：打开后先跑一次 strata launch --plan 拿准数（要下多少、存到哪）
 export function openCatalog(fam, build) {
@@ -243,6 +353,11 @@ export const runningJob = (kind, mid) => Object.values(jobs).find((j) => j.state
 // 任务的标题、步骤、备注是后端拼好的中文（带数字、名字）：按句式找词条，英文界面才翻得出来；中文界面原样拼回
 const JOB_PAT = [
   [/^用 Strata (\S*) 跑 (.+)$/, '用 Strata {0} 跑 {1}'],
+  [/^用 Basalt (\S*) 跑 (.+)$/, '用 Basalt {0} 跑 {1}'],
+  [/^装 Basalt ?(.*)$/, '装 Basalt {0}'],
+  [/^更新 Basalt ?(.*)$/, '更新 Basalt {0}'],
+  [/^下载 Basalt (\S+)（GitHub 发布页）$/, '下载 Basalt {0}（GitHub 发布页）'],
+  [/^下载 (\S+)（([\d.]+) GB）$/, '下载 {0}（{1} GB）'],
   [/^把旧版上的 (\d+) 份部署迁到 Strata ?(.*)$/, '把旧版上的 {0} 份部署迁到 Strata {1}'],
   [/^(.+)：试加载、测速$/, '{0}：试加载、测速'],
   [/^装 (.+) · (.+)$/, '装 {0} · {1}'],
@@ -358,6 +473,38 @@ function render() {
       <div class="res">${ds.map((d) => `<div class="res-row static"><span class="logo sm mono">${I.cube}</span><span class="res-tx"><span class="res-n">${esc(d.label)}</span><span class="res-s">${esc(d.build)}${d.active ? ` · ${t('在用')}` : ''}</span></span></div>`).join('')}</div>
       <div class="note" style="margin-top:10px">${t('文件都不动。每份各在新版上试加载一次、测速，挂在原来的模型下面成为一份新部署；旧版那几份照旧能用，对比完再决定改不改用。')}</div>`;
     foot = `<span class="tx">${t('一份一份来：显卡上在跑的会先卸载，每份要加载一两分钟')}</span><button type="button" class="btn pri" data-act="jstart">${t('开始')}</button>`;
+  } else if (J.kind === 'basalt-try' && m) {
+    const c = J.c;
+    const cur = activeOf(m);
+    const ver = engine(c.engine)?.version || '';
+    title = esc(t('用 Basalt {v} 跑 {name}', { v: ver, name: m.label }));
+    const dl = Math.round((c.files || []).filter((f) => f.st === 'dl').reduce((s, f) => s + (f.gb || 0), 0) * 10) / 10;
+    body = `<div class="lab">${t('文件')}</div>${fileRows(c.files || [])}
+      ${c.why ? `<div class="note" style="margin-top:10px">${esc(tj(c.why))}</div>` : ''}
+      <div class="lab">${t('启动参数')}</div>
+      <div class="card inset">${basaltFields(J.launch, m, 'j', c.basalt)}</div>
+      <div class="note" style="margin-top:12px">${t('先试加载、测速{n}，跑完再决定改不改用它。{a} 那份不动，随时能换回去。', { n: Number(J.launch.ctx) >= 200000 ? t('、在长文里找暗号') : '', a: engLabel(cur) })}</div>`;
+    foot = `<span class="tx">${dl ? t('要下载 {n}', { n: `<b>${dl} GB</b>` }) : t('不用下载（文件已在本机）')}</span><button type="button" class="btn pri" data-act="jstart">${dl ? t('下载并试一下') : t('开始试')}</button>`;
+  } else if (J.kind === 'basalt-install') {
+    const has = (S.st.engines || []).some((e) => e.kind === 'basalt');
+    const ver = J.tag || J.latest?.tag || J.latest?.version || '';
+    title = has ? (ver ? t('更新 Basalt 到 {v}', { v: esc(ver) }) : t('更新 Basalt')) : (ver ? t('装 Basalt {v}', { v: esc(ver) }) : t('装 Basalt'));
+    body = `<div class="lab">${t('会做什么')}</div>
+      ${fileRows([
+        { t: '下载官方预编译包', gb: 0, st: 'dl', s: '约 115 MB · 从 jesdga95/basalt 发布页下载并核对 sha256' },
+        { t: '创建 Python 3.12+ 虚拟环境', gb: 0, st: 'prep', s: '在引擎目录内建 .venv 并安装 requirements.txt（9 个轻量依赖）' },
+        { t: '试运行检查', gb: 0, st: 'ok', s: '核验 basalt --version、CUDA 13 运行库与 Python 依赖' },
+      ])}
+      <div class="note" style="margin-top:10px">${t('需要 NVIDIA Blackwell 显卡（RTX 50 系 sm_120）、CUDA 13 与 Python 3.12+。旧版本会保留，随时可切回。')}</div>`;
+    foot = `<span class="tx">${t('从 GitHub 发布页下载')}</span><button type="button" class="btn pri" data-act="jstart">${I.download}${has ? t('更新') : t('装')}</button>`;
+  } else if (J.kind === 'basalt-catalog') {
+    const f = J.fam, b = J.build;
+    const own = (f.mine || []).filter((x) => !x.uncensored).map((x) => model(x.id)).find(Boolean);
+    title = esc(t('装 {f} · {b}', { f: f.title, b: b.title }));
+    body = `${fileRows([{ t: `${b.file}`, gb: b.gb, st: 'dl', s: t('来自 {r} · 单文件含权重、分词、识图与草稿头，支持断点续传与 sha256 核对', { r: b.repo }) }])}
+      <div class="note" style="margin-top:10px">${own ? t('装好挂到你已有的 {name} 下面，成为它的第 {n} 份部署；在用的那份不变。', { name: own.label, n: (own.deploys || []).length + 1 }) : t('这台电脑上还没有这个模型：装好新建一个「{name}」，先不给任何 agent。', { name: f.title })}</div>
+      ${b.fit ? `<div class="note" style="margin-top:8px">${esc(t(b.fit))}</div>` : ''}`;
+    foot = `<span class="tx">${t('下载核对后自动试加载并测速')}</span><button type="button" class="btn pri" data-act="jstart">${I.download}${t('下载并试一下')}</button>`;
   } else if (J.kind === 'catalog') {
     const f = J.fam, b = J.build;
     const own = (f.mine || []).map((x) => model(x.id)).find(Boolean);
@@ -372,22 +519,31 @@ function render() {
   }
   sh.innerHTML = `<div class="sh-head"><h3>${title}</h3>${x}</div><div class="sh-body">${body}</div>${foot ? `<div class="sh-foot">${foot}</div>` : ''}`;
   placeThumbs(sh, false);
-  if (J.phase === 'plan' && J.kind === 'try') estJ();
+  if (J.phase === 'plan' && (J.kind === 'try' || J.kind === 'basalt-try')) estJ();
 }
 function doneView(j) {
   const m = j.model ? model(j.model) : null;
-  if (j.kind === 'try' || j.kind === 'catalog') {
+  if (j.kind === 'try' || j.kind === 'catalog' || j.kind === 'basalt-catalog') {
     const nd = m?.deploys?.find((d) => d.id === j.result?.dep);
     const cur = activeOf(m);
     const cols = [nd && { d: nd, tag: t('刚试的') }, cur && cur.id !== nd?.id && { d: cur }].filter(Boolean);
     const better = nd && cur && nd.id !== cur.id ? (nd.launch?.ctx > cur.launch?.ctx ? t('上下文 {a} → {b}', { a: ctxF(cur.launch.ctx), b: ctxF(nd.launch.ctx) }) : '') : '';
+    const newEng = nd ? engShort(nd) : 'Strata';
     return {
       body: `<div class="okline">${I.okc}${t('试好了：能跑')}${j.steps.some((s) => s.id === 'needle') ? t('，长文里的暗号也找到了') : ''}</div>
         ${m && cols.length ? `<div class="card inset dpt-card">${gridHTML(m, cols, { mini: true })}</div>` : ''}
-        <div class="note" style="margin-top:12px">${nd && cur && nd.id !== cur.id ? t('试完已经卸载。现在用的还是 {a} 那份{b}。改用的话，下次加载生效；两份都留着，随时能换。', { a: engLabel(cur), b: better ? t('；改用 Strata 这份：{x}', { x: better }) : '' }) : t('它是这个模型唯一的一份部署，已经在用了。')}</div>`,
+        <div class="note" style="margin-top:12px">${nd && cur && nd.id !== cur.id ? t('试完已经卸载。现在用的还是 {a} 那份{b}。改用的话，下次加载生效；两份都留着，随时能换。', { a: engLabel(cur), b: better ? t('；改用 {e} 这份：{x}', { e: newEng, x: better }) : '' }) : t('它是这个模型唯一的一份部署，已经在用了。')}</div>`,
       foot: nd && cur && nd.id !== cur.id
         ? `<span class="tx"></span><button type="button" class="btn" data-act="jclose">${t('先留着')}</button><button type="button" class="btn pri" data-act="juse" data-id="${esc(m.id)}" data-dep="${esc(nd.id)}">${t('改用这份')}</button>`
         : `<span class="tx"></span><button type="button" class="btn pri" data-act="jopen" data-id="${esc(m?.id || '')}">${t('去看看')}</button>`,
+    };
+  }
+  if (j.kind === 'basalt-install') {
+    const can = (S.st.models || []).find((x) => x.tryBasalt?.status === 'ok');
+    return {
+      body: `<div class="okline">${I.okc}${t('装好了：Basalt {v}', { v: esc(j.result?.version || '') })}</div>${stepsHTML(j)}
+        <div class="note" style="margin-top:12px">${t('可以在 Basalt 页直接下载官方 .basalt 包，或在模型详情页「部署」里点「用 Basalt 试一下」。')}</div>`,
+      foot: `<span class="tx"></span><button type="button" class="btn${can ? '' : ' pri'}" data-act="jclose">${t('关掉')}</button>${can ? `<button type="button" class="btn pri" data-act="jopen" data-id="${esc(can.id)}">${t('去 {name} 试一下', { name: esc(can.label) })}</button>` : ''}`,
     };
   }
   if (j.kind === 'strata-install') {
@@ -415,9 +571,13 @@ async function estJ() {
   const box = sh && $('[data-est]', sh);
   if (!box || !J?.mid) return;
   const my = ++estSeq;
-  const r = await call(`estimate?id=${encodeURIComponent(J.mid)}&engine=strata-release&launch=${encodeURIComponent(JSON.stringify(J.launch))}`);
+  const isB = J.kind === 'basalt-try';
+  const q = isB
+    ? `estimate?id=${encodeURIComponent(J.mid)}&engine=basalt&family=${encodeURIComponent(J.c?.family || '')}&launch=${encodeURIComponent(JSON.stringify(J.launch))}`
+    : `estimate?id=${encodeURIComponent(J.mid)}&engine=strata-release&launch=${encodeURIComponent(JSON.stringify(J.launch))}`;
+  const r = await call(q);
   if (my !== estSeq || !r || !J) return;
-  paintS2(box, r);
+  if (r.basalt) paintBasalt(box, r); else paintS2(box, r);
 }
 // 状态快照到了：任务单停在「做完了」的话按新状态重画（新部署这时才在快照里）
 export function refreshSheet() { if (J?.phase === 'run' && J.job && jobs[J.job]?.state === 'done') render(); }
@@ -449,9 +609,12 @@ export async function onClick(e) {
       if (sgBtn.disabled) return true;
       const sg = sgBtn.closest('.sg'); const name = sg.dataset.sg.slice(1);
       setSeg(sg, sgBtn.dataset.v);
-      J.launch[name] = name === 'kv' ? sgBtn.dataset.v : Number(sgBtn.dataset.v);
-      const hh = $(`[data-h="j${name}"]`, sh); if (hh) hh.textContent = s2Hint(name, J.launch, model(J.mid));
-      if (name === 'kv') { const hc = $('[data-h="jctx"]', sh); if (hc) hc.textContent = s2Hint('ctx', J.launch, model(J.mid)); }
+      const isStr = ['kv', 'drafter', 'pleIo'].includes(name);
+      J.launch[name] = isStr ? sgBtn.dataset.v : Number(sgBtn.dataset.v);
+      const isB = J.kind === 'basalt-try';
+      const hintFn = (k) => (isB ? basaltHint(k, J.launch, model(J.mid), J.c?.basalt) : s2Hint(k, J.launch, model(J.mid)));
+      const hh = $(`[data-h="j${name}"]`, sh); if (hh) hh.textContent = hintFn(name);
+      if (name === 'kv') { const hc = $('[data-h="jctx"]', sh); if (hc) hc.textContent = hintFn('ctx'); }
       if (name === 'ctx') { const n = $('.sh-body > .note', sh); if (n) render(); }
       estJ();
       return true;
@@ -463,8 +626,21 @@ export async function onClick(e) {
       case 'jcancel': if (J?.job) await call('jobs/cancel', { id: J.job }); return true;
       case 'jstart': {
         act.classList.add('busy'); act.disabled = true;
-        const path = { try: 'deploys/try', 'strata-install': 'engines/strata/install', migrate: 'engines/strata/migrate', catalog: 'strata/install' }[J.kind];
-        const body = J.kind === 'try' ? { id: J.mid, launch: J.launch } : J.kind === 'catalog' ? { family: J.fam.k, build: J.build.k } : {};
+        const path = {
+          try: 'deploys/try',
+          'strata-install': 'engines/strata/install',
+          migrate: 'engines/strata/migrate',
+          catalog: 'strata/install',
+          'basalt-try': 'basalt/install',
+          'basalt-install': 'engines/basalt/install',
+          'basalt-catalog': 'basalt/install',
+        }[J.kind];
+        const body = J.kind === 'try' ? { id: J.mid, launch: J.launch }
+          : J.kind === 'catalog' ? { family: J.fam.k, build: J.build.k }
+            : J.kind === 'basalt-try' ? { family: J.c.family, build: J.c.buildKey, model: J.mid, launch: J.launch }
+              : J.kind === 'basalt-catalog' ? { family: J.fam.k, build: J.build.k }
+                : J.kind === 'basalt-install' ? (J.tag ? { tag: J.tag } : {})
+                  : {};
         const r = await call(path, body);
         if (!J) return true;
         if (!r?.job) { act.classList.remove('busy'); act.disabled = false; return true; }
@@ -495,7 +671,14 @@ export async function onClick(e) {
       openTry(act.dataset.id);
       return true;
     }
+    case 'dep-try-basalt': {
+      const run = runningJob('basalt-catalog', act.dataset.id);
+      if (run) { openJob(run.id); return true; }
+      openTryBasalt(act.dataset.id);
+      return true;
+    }
     case 'dep-engine': H.openEngine?.('strata'); return true;
+    case 'dep-basalt-engine': H.openEngine?.('basalt'); return true;
     default: return false;
   }
 }
