@@ -1,5 +1,6 @@
 // 发布：打包新版本 → (gh release) → 更新台账 → 生成并签名索引 → 上传。
-// 用法：node scripts/publish.mjs [--dry-run] [--local <输出目录> --base <url>] [--key <pem>]
+// 用法：node scripts/publish.mjs [--dry-run] [--local <输出目录> --base <url>] [--key <pem>] [--delist <id>]
+// --delist <id>：从市场索引下架（台账里的版本记录保留、id 仍算官方占用，Release 里的旧包不删），seq +1 重签上传。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +20,8 @@ const fail = (m) => { console.error(`错误：${m}`); process.exit(1); };
 const dryRun = flag('--dry-run');
 const localDir = opt('--local');
 const base = opt('--base');
+const delistId = opt('--delist');
+if (flag('--delist') && !delistId) fail('--delist 后面要给插件 id');
 if (flag('--local') && (!localDir || !base)) fail('--local <输出目录> 必须同时给 --base <url>');
 const keyPath = opt('--key') || process.env.BRIDGE_MARKET_KEY || path.join(os.homedir(), 'bridge-private', 'plugin-market', 'signing-key.pem');
 
@@ -38,6 +41,14 @@ const ledger = fs.existsSync(ledgerFile)
   ? JSON.parse(fs.readFileSync(ledgerFile, 'utf8').replace(/^\uFEFF/, ''))
   : { seq: 0, plugins: {} };
 ledger.plugins ||= {};
+ledger.delisted ||= [];
+let delistChanged = false;
+if (delistId) {
+  if (!ledger.plugins[delistId]) fail(`台账里没有 ${delistId}`);
+  if (ledger.delisted.includes(delistId)) console.log(`- ${delistId} 已经下架过`);
+  else { ledger.delisted.push(delistId); delistChanged = true; console.log(`- 下架 ${delistId}`); }
+}
+const delisted = new Set(ledger.delisted);
 
 const gh = (...a) => {
   const r = spawnSync('gh', a, { stdio: 'inherit' });
@@ -50,6 +61,7 @@ const pluginsMeta = {};
 let fresh = 0;
 for (const p of plugins) {
   const m = p.manifest, mk = p.market || {}, id = m.id;
+  if (delisted.has(id)) { console.log(`- ${id} 已下架，跳过`); continue; }
   pluginsMeta[id] = {
     name: m.name, nameEn: mk.nameEn, description: m.description, descriptionEn: mk.descriptionEn,
     category: m.category, author: m.author, homepage: mk.homepage || m.homepage, builtin: mk.builtin === true,
@@ -77,15 +89,16 @@ for (const p of plugins) {
 }
 
 if (dryRun) {
-  console.log(`[dry-run] 共 ${fresh} 个新版本；会写回台账、seq ${ledger.seq} -> ${ledger.seq + 1}，生成并签名 index，上传 index Release。未改动任何台账与远端。`);
+  console.log(`[dry-run] 共 ${fresh} 个新版本${delistChanged ? `、下架 ${delistId}` : ''}；会写回台账、seq ${ledger.seq} -> ${ledger.seq + 1}，生成并签名 index，上传 index Release。未改动任何台账与远端。`);
   process.exit(0);
 }
-if (!fresh) { console.log('没有新版本，无需发布'); process.exit(0); }
+if (!fresh && !delistChanged) { console.log('没有新版本，无需发布'); process.exit(0); }
 
 ledger.seq = (ledger.seq || 0) + 1;
 fs.writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2) + '\n');
 
-const index = buildIndex(ledger.plugins, { seq: ledger.seq, generatedAt: new Date().toISOString(), pluginsMeta });
+const listed = Object.fromEntries(Object.entries(ledger.plugins).filter(([id]) => !delisted.has(id)));
+const index = buildIndex(listed, { seq: ledger.seq, generatedAt: new Date().toISOString(), pluginsMeta });
 const bytes = serializeIndex(index);
 if (!fs.existsSync(keyPath)) fail(`找不到私钥：${keyPath}（可用 --key 或 BRIDGE_MARKET_KEY 指定）`);
 const sigText = signIndex(bytes, fs.readFileSync(keyPath, 'utf8'), KEY_ID);
