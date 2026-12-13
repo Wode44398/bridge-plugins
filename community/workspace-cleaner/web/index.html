@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>维护中心 · Maintenance Center</title>
+  <link rel="stylesheet" href="/plugins/_sdk/bridge-plugin.css">
+  <link rel="stylesheet" href="styles.css?v=2.1.3">
+</head>
+<body>
+  <div class="sc-shell" id="app">
+    <!-- Top Header -->
+    <header class="sc-header">
+      <div class="sc-brand">
+        <div class="sc-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <circle cx="14" cy="15" r="9.5" stroke="currentColor" stroke-width="2.2"/>
+            <circle cx="23.5" cy="10" r="4.2" stroke="currentColor" stroke-width="2"/>
+            <circle cx="22.5" cy="23" r="5" stroke="currentColor" stroke-width="2"/>
+          </svg>
+        </div>
+        <div>
+          <div class="sc-title-row">
+            <h1>维护中心</h1>
+            <span class="sc-role-pill" id="roleBadge">加载中...</span>
+          </div>
+          <div class="sc-subtitle" id="scanMeta">正在连接 Bridge 服务端...</div>
+        </div>
+      </div>
+
+      <div class="sc-header-actions">
+        <button class="sc-btn sc-btn-ghost" id="btnSettings" hidden title="清理与隔离区设置">
+          <svg viewBox="0 0 20 20" fill="none"><path d="M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" stroke="currentColor" stroke-width="1.6"/><path d="M16.2 12.2a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.23 2.23l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 0 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.23-2.23l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 0 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.23-2.23l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 0 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.23 2.23l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 0 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79Z" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span>设置</span>
+        </button>
+        <button class="sc-btn sc-btn-primary" id="btnScan">
+          <svg viewBox="0 0 20 20" fill="none"><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 4v3.5H13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="btnScanLabel">开始扫描</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Summary Metrics Strip -->
+    <section class="sc-stats" id="statsStrip">
+      <div class="sc-stat-card">
+        <div class="sc-stat-label">已扫描总占用</div>
+        <div class="sc-stat-val" id="statTotal">—</div>
+        <div class="sc-stat-sub" id="statDrives">等待扫描</div>
+      </div>
+      <div class="sc-stat-card is-safe" data-jump-tab="tiers" data-jump-tier="safe">
+        <div class="sc-stat-label"><i class="dot dot-safe"></i>安全可清理</div>
+        <div class="sc-stat-val" id="statSafe">—</div>
+        <div class="sc-stat-sub">缓存 / 日志 / 临时残留</div>
+      </div>
+      <div class="sc-stat-card is-review" data-jump-tab="review">
+        <div class="sc-stat-label"><i class="dot dot-review"></i>需管理员确认</div>
+        <div class="sc-stat-val" id="statReview">—</div>
+        <div class="sc-stat-sub">大目录 / 测试 / 媒体 / 依赖</div>
+      </div>
+      <div class="sc-stat-card is-keep" data-jump-tab="quarantine">
+        <div class="sc-stat-label"><i class="dot dot-keep"></i>隔离区暂存</div>
+        <div class="sc-stat-val" id="statQuarantine">—</div>
+        <div class="sc-stat-sub" id="statQuarantineSub">支持原路一键还原</div>
+      </div>
+    </section>
+
+    <!-- Post-Restart Migration Verification Alert Banner (Admin Only) -->
+    <section class="sc-mig-verify-banner" id="migrationVerifyBanner" hidden>
+      <div class="sc-mig-verify-left">
+        <span class="sc-mig-verify-icon" aria-hidden="true">🩺</span>
+        <div class="sc-mig-verify-text">
+          <strong>检测到待验收的空间迁移任务，请先执行重启后健康检查</strong>
+          <span id="migVerifyBannerMeta">请核验新目录读写、账号系统库、本地插件及旧目录冻结状态，确认无误后再放行日常使用。</span>
+        </div>
+      </div>
+      <div class="sc-mig-verify-actions">
+        <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnMigBannerGo">立即前往验收</button>
+        <button class="sc-btn sc-btn-primary sc-btn-sm" id="btnMigBannerVerify">✅ 一键验收</button>
+      </div>
+    </section>
+
+    <!-- Active Task Progress Banner -->
+    <section class="sc-progress-bar" id="progressBanner" hidden>
+      <div class="sc-progress-top">
+        <div class="sc-progress-title">
+          <span class="sc-spinner"></span>
+          <strong id="progressTitle">正在扫描...</strong>
+          <span class="sc-progress-metrics" id="progressMetrics"></span>
+        </div>
+        <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnCancelTask">取消</button>
+      </div>
+      <div class="sc-progress-track">
+        <div class="sc-progress-fill" id="progressFill"></div>
+      </div>
+      <div class="sc-progress-path" id="progressPath"></div>
+    </section>
+
+    <!-- Navigation Tabs + Scope Selector -->
+    <nav class="sc-nav-bar">
+      <div class="sc-tabs" id="mainTabs" role="tablist">
+        <button class="sc-tab active" data-tab="lens">空间穿透</button>
+        <button class="sc-tab" data-tab="media">媒体清理 <span class="sc-count" id="badgeMedia" hidden>0</span></button>
+        <button class="sc-tab" data-tab="tiers">三档清单</button>
+        <button class="sc-tab" data-tab="review" id="tabReviewBtn">待管理员确认 <span class="sc-count" id="badgeReview" hidden>0</span></button>
+        <button class="sc-tab" data-tab="protections">保护列表 <span class="sc-count" id="badgeProt" hidden>0</span></button>
+        <button class="sc-tab" data-tab="quarantine">隔离区 <span class="sc-count" id="badgeQuarantine" hidden>0</span></button>
+        <button class="sc-tab" data-tab="backup" id="tabBackupBtn" hidden>🛡 服务备份 <span class="sc-count" id="badgeBackup" hidden>0</span></button>
+        <button class="sc-tab" data-tab="migration" id="tabMigrationBtn" hidden>📦 空间迁移 <span class="sc-count" id="badgeMigration" hidden>0</span></button>
+      </div>
+
+      <div class="sc-scopes" id="scopePills"></div>
+    </nav>
+
+    <!-- TAB 1: Space Lens -->
+    <main class="sc-panel" id="panel-lens">
+      <div class="sc-empty" id="lensEmpty" hidden>
+        <div class="sc-empty-orb"></div>
+        <h2>还没有磁盘空间快照</h2>
+        <p>点击右上角「开始扫描」，快速透视工作空间、Bridge C 盘缓存、注册用户目录与开发者缓存的真实体积分布。</p>
+        <button class="sc-btn sc-btn-primary" id="btnEmptyScan">立即开始全盘扫描</button>
+      </div>
+
+      <div class="sc-lens-grid" id="lensBody" hidden>
+        <!-- Left Linked List -->
+        <section class="sc-lens-left">
+          <div class="sc-lens-toolbar">
+            <div class="sc-crumb-row">
+              <button class="sc-icon-btn" id="btnGoUp" title="返回上一级" disabled>
+                <svg viewBox="0 0 20 20" fill="none"><path d="M12.5 15 7.5 10l5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="sc-breadcrumbs" id="breadcrumbs"></div>
+              <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnOpenCurrentDir" hidden title="在电脑资源管理器中直接打开当前目录">📂 打开目录</button>
+            </div>
+            <div class="sc-filter-row">
+              <input class="sc-search" id="lensSearch" type="search" placeholder="筛选当前目录名称...">
+              <select class="sc-select" id="lensTierFilter">
+                <option value="all">全部档位</option>
+                <option value="safe">仅安全可清理</option>
+                <option value="review">仅需确认</option>
+                <option value="keep">仅建议保留</option>
+              </select>
+              <label class="sc-check-inline">
+                <input type="checkbox" id="lensHideProtected"> 隐藏受保护
+              </label>
+            </div>
+          </div>
+
+          <div class="sc-list-head">
+            <span>名称与分类（点单行 ✨ 研判具体目录）</span>
+            <span>体积 / 操作</span>
+          </div>
+          <div class="sc-node-list" id="lensList"></div>
+        </section>
+
+        <!-- Right Interactive Visualization + Inspector -->
+        <section class="sc-lens-right">
+          <div class="sc-viz-bar">
+            <div class="sc-viz-legend">
+              <span><i class="dot dot-safe"></i>可清理</span>
+              <span><i class="dot dot-review"></i>需确认</span>
+              <span><i class="dot dot-keep"></i>保留</span>
+              <span><i class="dot dot-prot"></i>已保护</span>
+            </div>
+            <div class="sc-seg" role="group" aria-label="视图模式">
+              <button class="active" data-viz="bubble" id="btnVizBubble">气泡穿透</button>
+              <button data-viz="treemap" id="btnVizTreemap">矩形树图</button>
+            </div>
+          </div>
+
+          <div class="sc-viz-stage" id="vizStage">
+            <svg class="sc-viz-svg" id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div class="sc-viz-hint" id="vizHint">单击气泡/色块查看详情 · 双击目录向下穿透</div>
+            <div class="sc-tooltip" id="vizTooltip" hidden></div>
+          </div>
+
+          <!-- Selected Item Inspector -->
+          <div class="sc-inspector" id="inspector" hidden>
+            <div class="sc-inspector-main">
+              <div class="sc-inspector-head">
+                <span class="sc-tier-badge" id="insBadge"></span>
+                <strong id="insName"></strong>
+                <span class="sc-inspector-size" id="insSize"></span>
+              </div>
+              <div class="sc-inspector-path" id="insPath"></div>
+              <div class="sc-inspector-reason" id="insReason"></div>
+              <div class="sc-ai-box" id="insAiBox" hidden></div>
+            </div>
+            <div class="sc-inspector-actions" id="insActions"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 1B: WeChat-Style Media & Archive Cleanup -->
+    <main class="sc-panel" id="panel-media" hidden>
+      <div class="sc-empty" id="mediaEmpty" hidden>
+        <div class="sc-empty-orb"></div>
+        <h2>按类型检索与清理媒体文件</h2>
+        <p>类似微信存储空间清理：全盘深度检索 <strong>图片、视频、音频、压缩包</strong>（自动跳过 node_modules 与系统核心目录），支持按时间/体积筛选、图片缩略图预览，以及单项勾选或按类别一键移入隔离区清理。</p>
+        <button class="sc-btn sc-btn-primary" id="btnMediaFirstScan">立即检索媒体文件</button>
+      </div>
+
+      <div id="mediaBody" hidden>
+        <section class="sc-media-cats" id="mediaCatCards"></section>
+
+        <div class="sc-media-toolbar">
+          <div class="sc-seg" id="mediaCatSeg">
+            <button class="active" data-cat="all">全部</button>
+            <button data-cat="image">🖼️ 图片</button>
+            <button data-cat="video">🎬 视频</button>
+            <button data-cat="audio">🎵 音频</button>
+            <button data-cat="archive">📦 压缩包</button>
+          </div>
+
+          <div class="sc-media-filters">
+            <select class="sc-select" id="mediaTimeFilter" title="按修改时间筛选">
+              <option value="0">全部时间</option>
+              <option value="7">7 天前</option>
+              <option value="30">30 天前</option>
+              <option value="90">90 天前</option>
+              <option value="365">1 年前</option>
+            </select>
+            <select class="sc-select" id="mediaSizeFilter" title="按文件大小筛选">
+              <option value="0">全部大小</option>
+              <option value="1">大于 1 MB</option>
+              <option value="10">大于 10 MB</option>
+              <option value="50">大于 50 MB</option>
+              <option value="200">大于 200 MB</option>
+            </select>
+            <select class="sc-select" id="mediaSortFilter" title="排序方式">
+              <option value="size_desc">体积从大到小</option>
+              <option value="oldest">时间从旧到新</option>
+              <option value="newest">时间从新到旧</option>
+              <option value="size_asc">体积从小到大</option>
+            </select>
+            <input class="sc-search" id="mediaSearch" type="search" placeholder="搜文件名或目录...">
+            <label class="sc-check-inline">
+              <input type="checkbox" id="mediaHideProtected" checked> 隐藏受保护
+            </label>
+          </div>
+
+          <div class="sc-media-actions">
+            <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnMediaSelectPage">勾选当前页</button>
+            <div class="sc-seg" id="mediaViewSeg">
+              <button class="active" data-mview="grid" id="btnMediaGrid">网格</button>
+              <button data-mview="list" id="btnMediaList">列表</button>
+            </div>
+            <button class="sc-btn sc-btn-primary sc-btn-sm" id="btnMediaRescan">🔄 重新检索媒体</button>
+          </div>
+        </div>
+
+        <div class="sc-media-meta" id="mediaMetaBar"></div>
+        <div id="mediaContainer"></div>
+        <div class="sc-media-more" id="mediaMoreWrap" hidden>
+          <button class="sc-btn sc-btn-ghost" id="btnMediaLoadMore">加载更多</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 2: 3-Tier Actionable List -->
+    <main class="sc-panel" id="panel-tiers" hidden>
+      <div class="sc-table-toolbar">
+        <div class="sc-seg" id="tiersSeg">
+          <button class="active" data-tier="safe">安全可清理</button>
+          <button data-tier="review">需管理员确认</button>
+          <button data-tier="all">全部可处置项</button>
+        </div>
+        <input class="sc-search" id="tiersSearch" type="search" placeholder="按路径、名称或原因搜索...">
+        <label class="sc-check-inline">
+          <input type="checkbox" id="tiersHideProtected" checked> 隐藏受保护
+        </label>
+        <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnSelectAllSafe">勾选全部「安全可清理」</button>
+      </div>
+      <div class="sc-card-list" id="tiersList"></div>
+    </main>
+
+    <!-- TAB 3: Admin Review Queue -->
+    <main class="sc-panel" id="panel-review" hidden>
+      <div class="sc-table-toolbar">
+        <div class="sc-review-intro">
+          <strong>待管理员确认清单</strong>
+          <span>集中展示规则引擎标记的大目录、疑似测试/草稿、闲置依赖、C 盘运行时缓存与注册用户大体积占用。可按需触发 AI 语义诊断再做决定。</span>
+        </div>
+        <input class="sc-search" id="reviewSearch" type="search" placeholder="筛选待确认项...">
+      </div>
+      <div class="sc-card-list" id="reviewList"></div>
+    </main>
+
+    <!-- TAB 4: Protections -->
+    <main class="sc-panel" id="panel-protections" hidden>
+      <div class="sc-table-toolbar">
+        <div class="sc-review-intro">
+          <strong>文件夹保护列表</strong>
+          <span>永久锁定或定时临时保护（到期自动解除）。管理员锁不可被成员解除；成员保护备注对管理员可见。</span>
+        </div>
+        <button class="sc-btn sc-btn-primary sc-btn-sm" id="btnAddProtectionManual">+ 添加路径保护</button>
+      </div>
+      <div class="sc-card-list" id="protectionsList"></div>
+    </main>
+
+    <!-- TAB 5: Quarantine -->
+    <main class="sc-panel" id="panel-quarantine" hidden>
+      <div class="sc-table-toolbar">
+        <div class="sc-review-intro">
+          <strong>统一隔离区</strong>
+          <span id="quarantineInfoText">软删除文件默认保留 7 天，支持原路径一键还原。</span>
+        </div>
+        <div class="sc-toolbar-right">
+          <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnRefreshQuarantine">刷新并检查到期</button>
+          <button class="sc-btn sc-btn-danger sc-btn-sm" id="btnPurgeAll">彻底清空当前可见项</button>
+        </div>
+      </div>
+      <div class="sc-card-list" id="quarantineList"></div>
+    </main>
+
+    <!-- TAB 6: Bridge Core Backup & Cross-Machine Migration (Host/Admin Only) -->
+    <main class="sc-panel" id="panel-backup" hidden>
+      <!-- Backup Hero Bar -->
+      <section class="sc-bk-hero">
+        <div class="sc-bk-hero-left">
+          <div class="sc-bk-hero-title">
+            <h2>Bridge 服务端核心备份与跨机迁移</h2>
+            <span class="sc-bk-pill is-safe">🛡 自动剥离用户目录 · 零聊天记录</span>
+          </div>
+          <div class="sc-bk-hero-meta" id="bkMetaLine">正在读取备份目录与历史快照...</div>
+          <div class="sc-bk-dir-row">
+            <span class="sc-bk-dir-label">备份目录：</span>
+            <code class="sc-bk-dir-code" id="bkDirText">—</code>
+            <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnBkOpenRoot">📂 打开目录</button>
+            <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnBkChangeDir">📁 更改目录</button>
+          </div>
+        </div>
+        <div class="sc-bk-hero-actions">
+          <button class="sc-btn sc-btn-ghost" id="btnBkDryRun">🔍 干跑预检</button>
+          <button class="sc-btn sc-btn-primary" id="btnBkCreate">📦 开始打包备份</button>
+        </div>
+      </section>
+
+      <!-- Main 2-Column Workspace -->
+      <section class="sc-bk-grid">
+        <!-- Left: Strategy & Modules -->
+        <div class="sc-bk-card">
+          <div class="sc-bk-card-head">
+            <h3>1. 打包模式与模块勾选</h3>
+            <span class="sc-bk-sub">按「保留运行逻辑、不含用户文件」预设</span>
+          </div>
+
+          <div class="sc-bk-mode-wrap">
+            <div class="sc-seg" id="bkModeSeg" role="group" aria-label="备份模式">
+              <button class="active" data-bkmode="encrypted" id="btnBkModeEnc">🔐 加密完整迁移（含密钥与账号）</button>
+              <button data-bkmode="sanitized" id="btnBkModeSan">🧼 脱敏配置模板（不含密钥）</button>
+            </div>
+            <div class="sc-bk-mode-hint" id="bkModeHint">
+              使用 AES-256-GCM + scrypt 密码加密打包，完整保留 API Key、连接器密钥、号池与多用户账号名单（不含成员工作空间文件），换新电脑输口令即可零重配恢复。
+            </div>
+          </div>
+
+          <div class="sc-bk-pass-grid" id="bkPassWrap">
+            <div class="sc-field">
+              <label>加密口令（至少 4 位，换机还原必填）</label>
+              <input class="sc-input" id="bkPass1" type="password" autocomplete="new-password" placeholder="输入备份加密口令">
+            </div>
+            <div class="sc-field">
+              <label>确认加密口令</label>
+              <input class="sc-input" id="bkPass2" type="password" autocomplete="new-password" placeholder="再次输入以防误输">
+            </div>
+          </div>
+
+          <div class="sc-field" style="margin-bottom: 12px;">
+            <label>备份备注（可选）</label>
+            <input class="sc-input" id="bkNote" maxlength="160" placeholder="例如：换新电脑前全量快照 / 升级前留档">
+          </div>
+
+          <div class="sc-bk-modules" id="bkModulesList"></div>
+        </div>
+
+        <!-- Right: Dry-Run Preview & Environment Snapshot -->
+        <div class="sc-bk-card">
+          <div class="sc-bk-card-head">
+            <h3>2. 打包预检与基础环境快照</h3>
+            <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnBkRefreshDry">🔄 刷新预检</button>
+          </div>
+          <div id="bkDryRunBody">
+            <div class="sc-bk-placeholder">
+              <div class="sc-bk-placeholder-icon">🧭</div>
+              <strong>先做一次轻量「干跑预检」</strong>
+              <p>只读扫描即将打包的核心配置、本地插件源码、外部绝对路径前缀与本机基础环境（Node/Python/FFmpeg/全局 CLI/modules 清单），不写任何文件。</p>
+              <button class="sc-btn sc-btn-primary sc-btn-sm" id="btnBkDryRunInline">立即预检估算</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- History List & Restore Guide -->
+      <section class="sc-bk-card">
+        <div class="sc-bk-card-head">
+          <div>
+            <h3>3. 历史备份与跨机迁移包</h3>
+            <span class="sc-bk-sub">每个快照均自带零依赖「一键还原Bridge.bat + restore-bridge.mjs」，支持离线停服还原与自动回滚保护</span>
+          </div>
+          <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnBkRefreshList">刷新列表</button>
+        </div>
+
+        <div class="sc-bk-guide">
+          <strong>换新电脑 / 本机回滚操作：</strong>
+          <span>① 新机装好 Bridge 后先<strong>彻底退出 Bridge</strong> → ② 复制备份文件夹（或下载 ZIP 解压）→ ③ 双击 <code>一键还原Bridge.bat</code> 输入口令 → ④ 自动核对路径映射（缺盘标黄提醒）、先建 <code>bridge-rollback-*</code> 回滚快照再写入，并引导一键补装插件 npm 依赖与缺失基础环境 → ⑤ 启动 Bridge 生效。</span>
+        </div>
+
+        <div class="sc-bk-history" id="bkHistoryList"></div>
+      </section>
+    </main>
+
+    <!-- TAB 7: Space Path Migration (Host/Admin Only) -->
+    <main class="sc-panel" id="panel-migration" hidden>
+      <!-- Migration Hero Status Strip -->
+      <section class="sc-mig-hero">
+        <div class="sc-mig-hero-top">
+          <div class="sc-mig-hero-left">
+            <div class="sc-bk-hero-title">
+              <h2>空间跨盘迁移（停服冷切换 · 可回滚）</h2>
+              <span class="sc-bk-pill is-safe">🛡 官方配置直切 · 防升级冲突</span>
+              <span class="sc-bk-pill is-prot" id="migPortPill">Bridge 端口：检测中</span>
+            </div>
+            <div class="sc-bk-hero-meta" id="migMetaLine">正在读取当前用户空间、本地插件、管理员空间、账号系统库与磁盘余量...</div>
+            <div class="sc-bk-dir-row">
+              <span class="sc-bk-dir-label">迁移包根目录：</span>
+              <code class="sc-bk-dir-code" id="migCurBundleRoot">—</code>
+              <button class="sc-btn sc-btn-ghost sc-btn-xs" id="btnMigOpenRoot">📂 打开目录</button>
+            </div>
+          </div>
+          <div class="sc-bk-hero-actions">
+            <button class="sc-btn sc-btn-ghost" id="btnMigPreflight">🔍 迁移预检</button>
+            <button class="sc-btn sc-btn-ghost" id="btnMigPresync">🔄 在线热预同步</button>
+            <button class="sc-btn sc-btn-primary" id="btnMigGenerate">📦 生成冷切换包</button>
+          </div>
+        </div>
+
+        <div class="sc-mig-paths-grid" id="migCurrentPaths">
+          <div class="sc-mig-path-chip">
+            <span class="sc-mig-path-label">普通用户空间 (usersRoot)</span>
+            <code id="migCurUsersRoot">—</code>
+          </div>
+          <div class="sc-mig-path-chip">
+            <span class="sc-mig-path-label">账号系统库 (systemDir) <span class="sc-bk-pill is-safe" id="migCurSysTag" hidden>独立本地</span></span>
+            <code id="migCurSystemDir">—</code>
+          </div>
+          <div class="sc-mig-path-chip">
+            <span class="sc-mig-path-label">本地开发插件 (plugins.json)</span>
+            <code id="migCurPluginsSummary">—</code>
+          </div>
+          <div class="sc-mig-path-chip">
+            <span class="sc-mig-path-label">管理员主空间 (vaultPath)</span>
+            <code id="migCurVaultPath">—</code>
+          </div>
+        </div>
+
+        <div class="sc-mig-drives" id="migDriveBars"></div>
+      </section>
+
+      <!-- Main 2-Column Workspace -->
+      <section class="sc-mig-grid">
+        <!-- Left: Scope & Strategy -->
+        <div class="sc-bk-card">
+          <div class="sc-bk-card-head">
+            <h3>1. 选择迁移范围与策略</h3>
+            <span class="sc-bk-sub">三类空间完全独立可选，支持各自指定目标盘</span>
+          </div>
+
+          <!-- Scope Card A: Users Space -->
+          <div class="sc-mig-scope-card is-active" id="migCardUsers">
+            <label class="sc-mig-scope-head">
+              <input type="checkbox" id="migUsersCheck" checked>
+              <div class="sc-mig-scope-title-wrap">
+                <div class="sc-mig-scope-title">
+                  <strong>迁移普通用户空间</strong>
+                  <span class="sc-bk-pill is-safe">默认推荐</span>
+                </div>
+                <span class="sc-mig-scope-sub">迁移所有成员沙箱目录，并自动重写成员 <code>.bridge</code> 路径与会话索引（成员业务文件 0 改动）</span>
+              </div>
+            </label>
+            <div class="sc-mig-scope-body" id="migUsersBody">
+              <div class="sc-mig-kv-line">
+                <span>当前位置：</span>
+                <code id="migCardUsersCur">—</code>
+              </div>
+              <div class="sc-mig-kv-line">
+                <span>账号系统库：</span>
+                <code id="migCardSystemCur">—</code>
+              </div>
+              <div class="sc-field">
+                <label>普通用户空间目标目录（建议短路径，显著改善 &gt;260 字符长路径）</label>
+                <div class="sc-input-row">
+                  <input class="sc-input sc-input-readonly" id="migUsersTarget" type="text" readonly value="G:\BridgeUsers" placeholder="点击右侧按钮选择目标盘文件夹">
+                  <button class="sc-btn sc-btn-ghost sc-btn-sm" type="button" id="btnPickMigUsersTarget">📁 选择目标文件夹</button>
+                </div>
+              </div>
+              <div class="sc-mig-subopts">
+                <label class="sc-check-inline">
+                  <input type="checkbox" id="migKeepSystemLocal" checked>
+                  <span><strong>1A（推荐）：保留 <code>_system</code> 账号库在原本地 C 盘</strong>（通过官方 <code>config.json.systemDir</code> 钉在原处，取消勾选则随 <code>usersRoot</code> 迁走）</span>
+                </label>
+                <label class="sc-check-inline">
+                  <input type="checkbox" id="migExcludeRootNm" checked>
+                  <span>跳过 <code>usersRoot</code> 根目录异常 <code>node_modules</code> 与 <code>package*.json</code></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scope Card B: Local Plugins -->
+          <div class="sc-mig-scope-card" id="migCardPlugins">
+            <label class="sc-mig-scope-head">
+              <input type="checkbox" id="migPluginsCheck">
+              <div class="sc-mig-scope-title-wrap">
+                <div class="sc-mig-scope-title">
+                  <strong>迁移本地开发插件</strong>
+                  <span class="sc-bk-pill is-prot" id="migPluginsCountPill">0 个</span>
+                  <span class="sc-bk-pill">默认不勾选</span>
+                </div>
+                <span class="sc-mig-scope-sub"><strong>可自由勾选只迁移哪些插件，不与管理员空间绑定</strong>（未勾选的插件保持原位不动；已勾选插件同步改写 <code>plugins.json -&gt; local</code>、Claude 会话记录、Git worktree 与保护锁）</span>
+              </div>
+            </label>
+            <div class="sc-mig-scope-body" id="migPluginsBody">
+              <div class="sc-mig-plugin-bar">
+                <span class="sc-mig-kv-line" id="migPluginsSummaryText">正在读取本地插件清单...</span>
+                <div class="sc-mig-plugin-tools">
+                  <button class="sc-btn sc-btn-ghost sc-btn-xs" type="button" id="btnMigPluginsSelectAll">全选</button>
+                  <button class="sc-btn sc-btn-ghost sc-btn-xs" type="button" id="btnMigPluginsSelectInVault">仅选主空间内</button>
+                  <button class="sc-btn sc-btn-ghost sc-btn-xs" type="button" id="btnMigPluginsSelectNone">清空</button>
+                  <button class="sc-btn sc-btn-ghost sc-btn-xs" type="button" id="btnMigPluginsToggle">展开清单</button>
+                </div>
+              </div>
+              <div class="sc-mig-plugin-list" id="migPluginsList" hidden></div>
+              <div class="sc-field">
+                <label>本地插件统一目标根目录（每个插件将作为子目录迁入，例如 <code>E:\BridgePlugins\workspace-cleaner</code>）</label>
+                <div class="sc-input-row">
+                  <input class="sc-input sc-input-readonly" id="migPluginsTarget" type="text" readonly value="E:\BridgePlugins" placeholder="点击右侧按钮选择目标盘文件夹">
+                  <button class="sc-btn sc-btn-ghost sc-btn-sm" type="button" id="btnPickMigPluginsTarget">📁 选择目标目录</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scope Card C: Admin Space -->
+          <div class="sc-mig-scope-card" id="migCardAdmin">
+            <label class="sc-mig-scope-head">
+              <input type="checkbox" id="migAdminCheck">
+              <div class="sc-mig-scope-title-wrap">
+                <div class="sc-mig-scope-title">
+                  <strong>迁移管理员主空间</strong>
+                  <span class="sc-bk-pill is-warn">默认不勾选</span>
+                </div>
+                <span class="sc-mig-scope-sub">迁移管理员默认主工作空间 <code>vaultPath</code>，同步改写项目列表、工作区挂载与协作区配置</span>
+              </div>
+            </label>
+            <div class="sc-mig-scope-body" id="migAdminBody">
+              <div class="sc-warn-box sc-mig-tip-box">
+                ⚠️ 管理员主空间涉及 <strong>Claude 会话历史、Git worktree、Python .venv</strong> 等复杂依赖，建议先完成目录归档整理后再勾选启用。
+              </div>
+              <div class="sc-warn-box sc-mig-tip-box" id="migAdminPluginsHint" hidden>
+                💡 检测到部分本地插件目前位于管理员主空间内，且上方未勾选「迁移本地开发插件」：仅迁管理员主空间时，这些插件目录会<strong>随 <code>vaultPath</code> 一起迁往管理员目标目录</strong>；如需拆分到独立目录，请同时勾选卡片 B「迁移本地开发插件」。
+              </div>
+              <div class="sc-mig-kv-line">
+                <span>当前位置：</span>
+                <code id="migCardAdminCur">—</code>
+              </div>
+              <div class="sc-field">
+                <label>管理员主空间目标目录（可与用户空间、本地插件分盘存放，严禁互相嵌套）</label>
+                <div class="sc-input-row">
+                  <input class="sc-input sc-input-readonly" id="migAdminTarget" type="text" readonly value="G:\AIWORK" placeholder="点击右侧按钮选择目标盘文件夹">
+                  <button class="sc-btn sc-btn-ghost sc-btn-sm" type="button" id="btnPickMigAdminTarget">📁 选择目标文件夹</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sc-field">
+            <label>迁移备注（可选）</label>
+            <input class="sc-input" id="migNote" maxlength="160" placeholder="例如：将普通用户空间迁往 G 盘释放 C 盘空间">
+          </div>
+        </div>
+
+        <!-- Right: Preflight Report & Boundary Checklist -->
+        <div class="sc-bk-card">
+          <div class="sc-bk-card-head">
+            <h3>2. 预检报告与边界清单</h3>
+            <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnMigRefreshPreflight">🔄 刷新预检</button>
+          </div>
+          <div id="migPreflightBody">
+            <div class="sc-bk-placeholder">
+              <div class="sc-bk-placeholder-icon">🧭</div>
+              <strong>先执行一次只读「迁移预检」</strong>
+              <p>校验目标盘剩余空间、目录冲突与嵌套、活跃会话（liveTurns）、长路径改善情况，并列出全部自动修复清单与客观边界提示。</p>
+              <button class="sc-btn sc-btn-primary sc-btn-sm" id="btnMigPreflightInline">立即执行预检</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom: 4-Step Cold Cutover Guide & Migration History -->
+      <section class="sc-bk-card">
+        <div class="sc-bk-card-head">
+          <div>
+            <h3>3. 冷切换操作指引与迁移任务历史</h3>
+            <span class="sc-bk-sub">采用「在线热预同步 + 停服冷切换」双阶段架构；切换前自动快照原配置并将旧目录改名冻结为 <code>*.migrated-*</code>，支持随时秒级回滚</span>
+          </div>
+          <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnMigRefreshList">刷新列表</button>
+        </div>
+
+        <div class="sc-mig-steps">
+          <div class="sc-mig-step-card">
+            <div class="sc-mig-step-num">① 在线热预同步</div>
+            <p>不中断当前服务，提前将冷数据增量拷往目标盘（只增改不用 <code>/MIR</code>），把停服窗口压至最短。</p>
+          </div>
+          <div class="sc-mig-step-card">
+            <div class="sc-mig-step-num">② 停服冷切换</div>
+            <p><strong>完全退出 Bridge 客户端</strong>后，打开迁移包目录双击 <code>一键执行切换.bat</code>：静默补齐增量、校验、改写配置并冻结旧目录。</p>
+          </div>
+          <div class="sc-mig-step-card">
+            <div class="sc-mig-step-num">③ 重启后验收</div>
+            <p>重启 Bridge，点击顶栏或下方列表的「<strong>✅ 重启后验收</strong>」，确认新路径读写、<code>_system</code>、本地插件与无回流。</p>
+          </div>
+          <div class="sc-mig-step-card">
+            <div class="sc-mig-step-num">④ 留档释放 / 回滚</div>
+            <p>稳定运行几天后点「<strong>🗑 释放冻结旧目录</strong>」（需输 ID 强确认）；期间任何异常随时停服双击 <code>一键回滚迁移.bat</code> 秒级回滚。</p>
+          </div>
+        </div>
+
+        <div class="sc-bk-history" id="migHistoryList"></div>
+      </section>
+    </main>
+
+    <!-- Floating Selection Dock -->
+    <aside class="sc-dock" id="selectionDock" hidden>
+      <div class="sc-dock-info">
+        <strong id="dockCount">已选 0 项</strong>
+        <span id="dockDrives">预计释放 0 B</span>
+      </div>
+      <div class="sc-dock-actions">
+        <button class="sc-btn sc-btn-ghost sc-btn-sm" id="btnClearSelection">取消选择</button>
+        <button class="sc-btn sc-btn-ai sc-btn-sm" id="btnDockBatchAi" hidden>✨ AI 研判已选项</button>
+        <button class="sc-btn sc-btn-primary" id="btnOpenCleanModal">清理已选项</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- In-Page Modal Backdrop (avoids bridge.confirm 409 conflicts) -->
+  <div class="sc-modal-backdrop" id="modalBackdrop" hidden>
+    <div class="sc-modal" id="modalBox" role="dialog" aria-modal="true">
+      <div class="sc-modal-head">
+        <h3 id="modalTitle">操作确认</h3>
+        <button class="sc-icon-btn" id="modalClose" aria-label="关闭">✕</button>
+      </div>
+      <div class="sc-modal-body" id="modalBody"></div>
+      <div class="sc-modal-foot" id="modalFoot"></div>
+    </div>
+  </div>
+
+  <!-- Secondary Modal Backdrop for Server Folder Picker (stacks above Settings/Protect modals) -->
+  <div class="sc-modal-backdrop sc-picker-backdrop" id="pickerBackdrop" hidden>
+    <div class="sc-modal sc-picker-modal" role="dialog" aria-modal="true">
+      <div class="sc-modal-head">
+        <h3 id="pickerTitle">选择文件夹</h3>
+        <button class="sc-icon-btn" id="pickerClose" aria-label="关闭">✕</button>
+      </div>
+      <div class="sc-picker-top">
+        <div class="sc-picker-shortcuts" id="pickerShortcuts"></div>
+        <div class="sc-crumb-row">
+          <button class="sc-icon-btn" id="pickerUp" title="返回上一级">
+            <svg viewBox="0 0 20 20" fill="none"><path d="M12.5 15 7.5 10l5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="sc-breadcrumbs" id="pickerBreadcrumbs"></div>
+          <button class="sc-btn sc-btn-ghost sc-btn-sm" id="pickerNewFolder" hidden>+ 新建文件夹</button>
+        </div>
+        <div class="sc-picker-newrow" id="pickerNewRow" hidden>
+          <input class="sc-input" id="pickerNewName" placeholder="输入新文件夹名称，例如 BridgeCleanerTrash">
+          <button class="sc-btn sc-btn-primary sc-btn-sm" id="pickerCreateConfirm">创建</button>
+          <button class="sc-btn sc-btn-ghost sc-btn-sm" id="pickerCreateCancel">取消</button>
+        </div>
+      </div>
+      <div class="sc-picker-list" id="pickerList"></div>
+      <div class="sc-picker-foot">
+        <div class="sc-picker-selected" id="pickerSelectedPath">请选择一个文件夹</div>
+        <div class="sc-picker-actions">
+          <button class="sc-btn sc-btn-ghost" id="pickerCancel">取消</button>
+          <button class="sc-btn sc-btn-primary" id="pickerConfirm" disabled>选择此目录</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=2.1.3"></script>
+</body>
+</html>

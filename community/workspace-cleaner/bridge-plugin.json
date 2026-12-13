@@ -1,0 +1,168 @@
+{
+  "id": "workspace-cleaner",
+  "name": "维护中心",
+  "version": "2.1.3",
+  "description": "Bridge 服务端维护中心：融合 CleanMyMac 风格空间穿透、微信式媒体分类清理、按需 AI 研判、隔离区软删除，管理员专属的 Bridge 核心配置加密备份与跨机一键迁移（含 Skill/连接器/插件源码/多用户账号表/基础环境体检），以及管理员专属的用户/本地插件/管理员空间跨盘路径迁移（停服冷切换与一键回滚）。",
+  "entry": "index.mjs",
+  "category": "app",
+  "engines": {
+    "bridge": ">=7.60",
+    "pluginApi": 3
+  },
+  "permissions": [
+    "routes",
+    "files",
+    "ui",
+    "sandbox",
+    "network"
+  ],
+  "config": {
+    "members": {
+      "type": "boolean",
+      "label": "允许注册成员使用",
+      "default": true,
+      "desc": "开启后，注册成员可打开空间清理，但仅能查看和清理自己的沙箱目录（不能使用 AI 诊断）",
+      "section": "权限与隔离区"
+    },
+    "quarantineDir": {
+      "type": "string",
+      "label": "隔离区根目录",
+      "default": "",
+      "desc": "软删除文件暂存路径；留空时自动选择可用数据盘（优先 D:/E:/C: 下的 BridgeCleanerTrash，macOS/Linux 为用户目录下的 BridgeCleanerTrash）",
+      "max": 260,
+      "section": "权限与隔离区"
+    },
+    "quarantineDays": {
+      "type": "integer",
+      "label": "隔离区保留天数",
+      "default": 7,
+      "min": 1,
+      "max": 90,
+      "desc": "到期后的隔离项会在打开页面或执行清理时自动彻底释放",
+      "section": "权限与隔离区"
+    },
+    "backupDir": {
+      "type": "string",
+      "label": "服务备份根目录",
+      "default": "",
+      "desc": "Bridge 核心配置备份与离线还原包目录（自动加入系统硬锁）；留空时默认与隔离区同盘下的 BridgeBackups",
+      "max": 260,
+      "section": "服务备份迁移"
+    },
+    "includeDevCaches": {
+      "type": "boolean",
+      "label": "扫描 C 盘 AI 与开发者缓存",
+      "default": true,
+      "desc": "包含 .gemini、.claude、Playwright 浏览器缓存、npm/pnpm/pip 缓存及 Windows 临时目录",
+      "section": "扫描范围"
+    },
+    "extraDirs": {
+      "type": "array",
+      "label": "管理员自定义扫描目录",
+      "default": [],
+      "items": {
+        "type": "string",
+        "max": 260
+      },
+      "max": 30,
+      "desc": "额外纳入全局扫描的绝对路径（自动排除隔离区目录）",
+      "section": "扫描范围"
+    },
+    "staleDays": {
+      "type": "integer",
+      "label": "闲置判定天数",
+      "default": 30,
+      "min": 3,
+      "max": 365,
+      "desc": "超过该天数未修改的依赖目录或大媒体目录会标为「需管理员确认」",
+      "section": "三档判定阈值"
+    },
+    "reviewSizeMB": {
+      "type": "integer",
+      "label": "大体积提醒阈值（MB）",
+      "default": 200,
+      "min": 10,
+      "max": 10240,
+      "desc": "超过该体积的孤立目录、媒体输出或单文件会重点标记待确认",
+      "section": "三档判定阈值"
+    },
+    "aiProvider": {
+      "type": "string",
+      "label": "AI 研判通道",
+      "enum": ["bridge", "openai"],
+      "default": "bridge",
+      "widget": "segmented",
+      "desc": "bridge = 零配置走服务器 Claude 号池；openai = 直连 DeepSeek 等 OpenAI 兼容接口",
+      "section": "AI 语义诊断"
+    },
+    "aiModel": {
+      "type": "string",
+      "label": "Bridge 内置 Claude 模型",
+      "default": "claude-haiku-5-5",
+      "options": "plugin",
+      "when": { "aiProvider": "bridge" },
+      "desc": "推荐 Haiku 5.5（快速省额）或 Sonnet 5.5（均衡）；插件沙箱仅支持 Claude 内置模型",
+      "section": "AI 语义诊断"
+    },
+    "aiEffort": {
+      "type": "string",
+      "label": "AI 思考强度",
+      "default": "medium",
+      "options": "claude.efforts",
+      "when": { "aiProvider": "bridge" },
+      "desc": "默认中等（medium）思考强度，平衡准确度与速度",
+      "section": "AI 语义诊断"
+    },
+    "openaiBaseUrl": {
+      "type": "string",
+      "label": "自定义接口 Base URL",
+      "default": "https://api.deepseek.com/v1",
+      "when": { "aiProvider": "openai" },
+      "desc": "支持 DeepSeek、硅基流动、OneAPI 等兼容 /v1/chat/completions 的接口",
+      "section": "AI 语义诊断"
+    },
+    "openaiApiKey": {
+      "type": "string",
+      "label": "自定义接口 API Key",
+      "secret": true,
+      "default": "",
+      "when": { "aiProvider": "openai" },
+      "desc": "密钥仅存于本机插件配置，不对外暴露",
+      "section": "AI 语义诊断"
+    },
+    "openaiModel": {
+      "type": "string",
+      "label": "自定义模型名",
+      "default": "deepseek-chat",
+      "when": { "aiProvider": "openai" },
+      "desc": "例如 deepseek-chat、deepseek-reasoner 等",
+      "section": "AI 语义诊断"
+    },
+    "aiDailyLimit": {
+      "type": "integer",
+      "label": "AI 语义诊断每日次数上限",
+      "default": 50,
+      "min": 0,
+      "max": 500,
+      "desc": "仅管理员可触发；0 = 不限",
+      "section": "AI 语义诊断"
+    }
+  },
+  "ui": {
+    "apps": [
+      {
+        "id": "main",
+        "title": "维护中心",
+        "titleEn": "Maintenance Center",
+        "page": "web/index.html",
+        "icon": {
+          "light": "web/icon-light.svg",
+          "dark": "web/icon-dark.svg"
+        },
+        "who": "members",
+        "order": 8
+      }
+    ],
+    "who": "members"
+  }
+}
